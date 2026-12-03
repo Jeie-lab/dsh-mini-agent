@@ -1,23 +1,19 @@
 import "dotenv/config";
-import OpenAI from "openai";
 import * as readline from "node:readline/promises";
+import { chat } from "./llm";
+import { toolSchemas, runTool } from "./tools";
 
-const client = new OpenAI({
-  baseURL: "https://api.deepseek.com",
-  apiKey: process.env.DEEPSEEK_API_KEY
-});
-
-const messages: any[] = [
-  { role: "system", content: "你是一个简洁的助手。" }
-];
+const SYSTEM =
+  "你是一个搞笑活泼但严谨的助手。语气轻松，但结论必须有依据。需要看网页内容时，调用 fetch_web 工具。";
 
 async function main() {
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout
   });
+  const messages: any[] = [{ role: "system", content: SYSTEM }];
 
-  console.log("输入消息回车发送，输入 exit 退出。\n");
+  console.log("输入消息回车发送，exit 退出\n");
 
   while (true) {
     const line = await rl.question("你 > ");
@@ -26,14 +22,25 @@ async function main() {
 
     messages.push({ role: "user", content: line });
 
-    const res = await client.chat.completions.create({
-      model: "deepseek-v4-flash",
-      messages
-    });
+    for (let step = 1; step <= 5; step++) {
+      const msg = await chat(messages, toolSchemas);
+      messages.push(msg);
 
-    const reply = res.choices[0].message.content ?? "";
-    console.log("AI > " + reply + "\n");
-    messages.push({ role: "assistant", content: reply });
+      if (!msg.tool_calls?.length) {
+        console.log("\nAI > " + (msg.content ?? "") + "\n");
+        break;
+      }
+
+      for (const call of msg.tool_calls) {
+        console.log(`  ⚙ ${call.function.name}(${call.function.arguments})`);
+        const out = await runTool(
+          call.function.name,
+          JSON.parse(call.function.arguments || "{}")
+        );
+        console.log(`  ✓ ${out.length} 字`);
+        messages.push({ role: "tool", tool_call_id: call.id, content: out });
+      }
+    }
   }
 
   rl.close();
