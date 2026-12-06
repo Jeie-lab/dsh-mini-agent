@@ -1,38 +1,74 @@
 import "dotenv/config";
 import * as readline from "node:readline/promises";
 import chalk from "chalk";
-import { runTurn } from "./loop";
-import { renderMarkdown } from "./ui";
-import { SYSTEM } from "./prompt";
+import { Agent } from "./core/agent";
+import { presetNames } from "./presets";
+import { banner, renderMarkdown, rule, startSpinner } from "./ui";
 
 async function main() {
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout
   });
-  const messages: any[] = [{ role: "system", content: SYSTEM }];
 
-  console.log(chalk.green("🐣 小翻上线 · 会搜索、会翻网页、也会认怂"));
-  console.log(chalk.gray("有问题就说，不想聊了输入 exit\n"));
+  let agent = new Agent();
+  banner(agent.preset.name, agent.preset.tools, presetNames);
+  rl.setPrompt(chalk.cyan("你 › "));
+  rl.prompt();
 
-  while (true) {
-    const line = await rl.question(chalk.cyan("你 › "));
-    if (line.trim() === "exit") {
-      console.log(chalk.gray("溜了溜了 👋"));
+  for await (const raw of rl) {
+    const line = raw.trim();
+
+    if (line === "exit" || line === "/exit") {
+      console.log(chalk.gray("  溜了溜了 👋\n"));
       break;
     }
-    if (!line.trim()) continue;
+    if (!line) {
+      rl.prompt();
+      continue;
+    }
 
-    await runTurn(messages, line, (e) => {
-      if (e.type === "tool") {
-        console.log(chalk.gray(`  ⚙ ${e.name}(${e.args})`));
+    if (line.startsWith("/preset")) {
+      const name = line.split(/\s+/)[1] ?? "";
+      agent = new Agent(name);
+      console.log("");
+      banner(agent.preset.name, agent.preset.tools, presetNames);
+      rl.prompt();
+      continue;
+    }
+
+    let stop: (() => void) | null = null;
+    const stopSpin = () => {
+      if (stop) {
+        stop();
+        stop = null;
+      }
+    };
+
+    await agent.run(line, (e) => {
+      if (e.type === "thinking") {
+        stopSpin();
+        stop = startSpinner(e.label);
+      } else if (e.type === "tool") {
+        stopSpin();
+        console.log(chalk.gray(`  ⚙ ${e.name}`) + chalk.gray(`(${e.args})`));
       } else if (e.type === "result") {
+        stopSpin();
         console.log(chalk.gray(`  ✓ ${e.chars} 字: ${e.preview}`));
       } else {
-        console.log("\n" + chalk.green("🐣 小翻") + "\n");
-        console.log(renderMarkdown(e.text) + "\n");
+        stopSpin();
+        console.log("");
+        console.log("  " + chalk.green("🐣 小翻"));
+        console.log("");
+        console.log(renderMarkdown(e.text).replace(/^/gm, "  "));
+        console.log("");
+        rule();
+        console.log("");
       }
     });
+
+    stopSpin();
+    rl.prompt();
   }
 
   rl.close();

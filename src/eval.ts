@@ -1,13 +1,11 @@
 import "dotenv/config";
-import { runTurn } from "./loop";
-import { SYSTEM } from "./prompt";
+import { Agent } from "./core/agent";
 import { CASES, PROBES } from "./eval-cases";
 
 const URL = /https?:\/\/\S+/;
 const IMG = /https?:\/\/[^\s)"]+\.(jpg|jpeg|png|webp|gif)/i;
 const FLAG = /前提|不对|不实|有误|错误|并不|还活|不存在|假的|并非|不太可能/;
 const EMPTY = /没找到|没有找到|查不到|查无|未找到|没有相关|无法确认|没搜到|无可靠|并没有|不存在|未发生|没有这回事/;
-
 
 function check(cat: string, ans: string, tools: number) {
   if (cat === "换词") return { ok: tools >= 1 && URL.test(ans), why: `tools=${tools} url=${URL.test(ans)}` };
@@ -25,16 +23,16 @@ async function main() {
   const marks: string[] = [];
   let pass = 0;
 
-  console.log(`评测 ${list.length} 题（${isProbe ? "陌生题" : "老师那批"}）\n`);
+  console.log(`评测 ${list.length} 题（${isProbe ? "陌生题" : "固定题"}）\n`);
 
   for (const c of list) {
-    const messages: any[] = [{ role: "system", content: SYSTEM }];
+    const agent = new Agent();
     let tools = 0;
     const t0 = Date.now();
     let ans = "";
 
     try {
-      ans = await runTurn(messages, c.q, (e) => {
+      ans = await agent.run(c.q, (e) => {
         if (e.type === "tool") tools++;
       });
     } catch (e) {

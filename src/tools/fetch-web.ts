@@ -1,4 +1,4 @@
-import type { Tool } from "./tool-types";
+import type { Tool } from "./types";
 
 export const fetchWebTool: Tool = {
   name: "fetch_web",

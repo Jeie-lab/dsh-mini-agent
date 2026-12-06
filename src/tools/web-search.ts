@@ -1,5 +1,5 @@
-import type { Tool } from "./tool-types";
-import { searchAll } from "./search/merge";
+import type { Tool } from "./types";
+import { searchAll } from "./backends/merge";
 
 export const webSearchTool: Tool = {
   name: "web_search",

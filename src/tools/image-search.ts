@@ -1,4 +1,4 @@
-import type { Tool } from "./tool-types";
+import type { Tool } from "./types";
 
 export const imageSearchTool: Tool = {
   name: "search_images",

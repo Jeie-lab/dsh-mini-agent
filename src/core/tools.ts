@@ -1,7 +1,7 @@
-import { fetchWebTool } from "./tool-fetch";
-import { webSearchTool } from "./tool-search";
-import { imageSearchTool } from "./tool-image";
-import type { Tool } from "./tool-types";
+import { fetchWebTool } from "../tools/fetch-web";
+import { webSearchTool } from "../tools/web-search";
+import { imageSearchTool } from "../tools/image-search";
+import type { Tool } from "../tools/types";
 
 export const tools: Tool[] = [fetchWebTool, webSearchTool, imageSearchTool];
 
@@ -61,4 +61,8 @@ export async function runTool(name: string, args: any): Promise<string> {
     const msg = e instanceof Error ? e.message : String(e);
     return `❌ ${name} 失败：${msg}`;
   }
+}
+
+export function schemasFor(names: string[]) {
+  return toolSchemas.filter((s) => names.includes(s.function.name));
 }
