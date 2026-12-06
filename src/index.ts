@@ -5,9 +5,7 @@ import { chat } from "./llm";
 import { toolSchemas, runTool } from "./tools";
 import { trace } from "./trace";
 import { renderMarkdown } from "./ui";
-
-const SYSTEM =
-  "你是一个搞笑活泼但严谨的助手。需要查最新信息时先调用 web_search 搜索，最多搜两次；拿到链接后可以用 fetch_web 读全文。回答问题必须附上来源的完整网址，不能只说媒体名字。如果问题里的前提本身是错的（比如某人已经去世但实际在世、数值明显违背常识），不要顺着答，先指出前提有问题，再给正确信息。如果现有工具做不到（比如要生成图片），先说明限制，再给用户能自己动手的替代路径，不要硬编。语气轻松，但结论必须有依据。";
+import { SYSTEM } from "./prompt";
 
 const MAX_STEP = Number(process.env.MAX_STEP ?? 6);
 
