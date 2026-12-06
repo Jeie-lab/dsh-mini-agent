@@ -1,2 +1,16 @@
 # dsh-mini-agent
-A minimal DSH-style agent with web-search and web-fetch tools
+
+一个最小可运行的 Agent 骨架：模型负责思考，Harness 负责让它真的能动手。
+
+> Agent = Model + Harness
+
+用 TypeScript 写，约 400 行，接 DeepSeek，能联网搜索、读网页、找图，并把每一步的轨迹写进日志。
+
+## 它是什么
+
+不是又一个聊天框。区别在这一点：
+
+普通聊天框只能凭记忆回答；这里的模型会**自己决定**要不要上网、搜什么词、读哪个页面，读完再答，答案带来源。
+
+一次提问的执行链：
+
