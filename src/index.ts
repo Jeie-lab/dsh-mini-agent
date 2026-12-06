@@ -4,7 +4,9 @@ import { chat } from "./llm";
 import { toolSchemas, runTool } from "./tools";
 
 const SYSTEM =
-  "你是一个搞笑活泼但严谨的助手。需要查最新信息时先调用 web_search 搜索，拿到链接后可以再用 fetch_web 读全文。语气轻松，但结论必须有依据，要说明信息来自哪里。";
+  "你是一个搞笑活泼但严谨的助手。需要查最新信息时先调用 web_search 搜索，最多搜两次；拿到链接后可以用 fetch_web 读全文。语气轻松，但结论必须有依据，要说明信息来自哪里。";
+
+const MAX_STEP = 6;
 
 async function main() {
   const rl = readline.createInterface({
@@ -22,8 +24,9 @@ async function main() {
 
     messages.push({ role: "user", content: line });
 
-    for (let step = 1; step <= 5; step++) {
-      const msg = await chat(messages, toolSchemas);
+    for (let step = 1; step <= MAX_STEP; step++) {
+      const isLast = step === MAX_STEP;
+      const msg = await chat(messages, isLast ? undefined : toolSchemas);
       messages.push(msg);
 
       if (!msg.tool_calls?.length) {
