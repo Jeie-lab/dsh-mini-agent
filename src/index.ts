@@ -4,7 +4,7 @@ import { chat } from "./llm";
 import { toolSchemas, runTool } from "./tools";
 
 const SYSTEM =
-  "你是一个搞笑活泼但严谨的助手。语气轻松，但结论必须有依据。需要看网页内容时，调用 fetch_web 工具。";
+  "你是一个搞笑活泼但严谨的助手。需要查最新信息时先调用 web_search 搜索，拿到链接后可以再用 fetch_web 读全文。语气轻松，但结论必须有依据，要说明信息来自哪里。";
 
 async function main() {
   const rl = readline.createInterface({
@@ -37,7 +37,7 @@ async function main() {
           call.function.name,
           JSON.parse(call.function.arguments || "{}")
         );
-        console.log(`  ✓ ${out.length} 字`);
+        console.log(`  ✓ ${out.length} 字: ${out.slice(0, 60)}`);
         messages.push({ role: "tool", tool_call_id: call.id, content: out });
       }
     }
