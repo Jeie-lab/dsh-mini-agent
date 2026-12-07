@@ -169,6 +169,7 @@ export function renderMarkdown(text: string): string {
     .replace(/^##\s+(.+)$/gm, (_, t) => "\n" + chalk.hex(CREAM).bold(t))
     .replace(/^#\s+(.+)$/gm, (_, t) => "\n" + chalk.hex("#fff8ec").bold(t))
     .replace(/cr-emphasis:0([^*]+)cr-emphasis:1/g, (_, t) => chalk.hex("#fff8ec").bold(t))
+
     .replace(/`([^`]+)`/g, (_, t) => chalk.hex(GOLD)(t))
     .replace(/^\s*[-•]\s+(.+)$/gm, (_, t) => "  · " + t)
     .replace(/^>\s*(.+)$/gm, (_, t) => chalk.hex(DUST)("  │ " + t))
