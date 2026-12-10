@@ -1,0 +1,130 @@
+import { appendFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { configure } from "./core/llm";
+import { Agent } from "./core/agent";
+import { readImageTool } from "./tools/read-image";
+
+const PROBE = path.join(process.env.HOME ?? "/root", "agent-core", "probe.txt");
+
+function flag(name: string): string {
+  const i = process.argv.indexOf(name);
+  return i >= 0 ? process.argv[i + 1] ?? "" : "";
+}
+
+function safeJson(s: string): any {
+  try {
+    return JSON.parse(s);
+  } catch {
+    return s;
+  }
+}
+
+// 遇到图片就在这一层直接 OCR，把文字写进题目里。
+// 不靠模型自己想起来调工具——它上一轮一次都没调。
+async function annotate(p: string): Promise<string> {
+  let out = "";
+  let i = 0;
+  let n = 0;
+  while (true) {
+    const a = p.indexOf("![", i);
+    if (a < 0) {
+      out += p.slice(i);
+      break;
+    }
+    const b = p.indexOf("](", a);
+    if (b < 0) {
+      out += p.slice(i);
+      break;
+    }
+    const c = p.indexOf(")", b);
+    if (c < 0) {
+      out += p.slice(i);
+      break;
+    }
+    const url = p.slice(b + 2, c);
+    n++;
+    out += p.slice(i, a);
+
+    let text = "";
+    try {
+      text = await readImageTool.run({ url });
+    } catch (e) {
+      text = `（自动读图失败：${e instanceof Error ? e.message : String(e)}；仍可用 read_image 工具手动再试 ${url}）`;
+    }
+    out += `\n[图片附件 ${n} 的识别结果，已自动 OCR，不必再用 fetch_web 去抓这个地址]\n${text}\n`;
+    i = c + 1;
+  }
+  return out;
+}
+
+async function probe(baseurl: string, key: string, pics: number) {
+  const lines: string[] = [];
+  lines.push(`=== ${new Date().toISOString()} ===`);
+  lines.push(`baseurl=${baseurl}`);
+  lines.push(`key=${key.slice(0, 6)}…${key.slice(-4)} len=${key.length}`);
+  lines.push(`images=${pics}`);
+  appendFileSync(PROBE, lines.join("\n") + "\n", "utf8");
+}
+
+async function main() {
+  const baseurl = flag("--baseurl");
+  const key = flag("--key");
+  const prompt = flag("prompt");
+
+  if (!prompt) {
+    console.error("缺少 prompt 参数");
+    process.exit(2);
+  }
+
+  const body = await annotate(prompt);
+  await probe(baseurl, key, (body.match(/图片附件/g) ?? []).length);
+
+  configure({ baseURL: baseurl, apiKey: key, model: process.env.MODEL ?? "deepseek-v4.1-flash" });
+
+  const rows: any[] = [];
+  let seq = 0;
+  const add = (o: any) => rows.push({ seq: seq++, turn: 1, time: Date.now(), ...o });
+
+  add({ role: "user", content: prompt });
+
+  const agent = new Agent(process.env.PRESET ?? "default");
+
+  const answer = await agent.run(body, (e) => {
+    if (e.type === "tool") {
+      add({ role: "assistant", content: "" });
+      add({
+        role: "tool",
+        name: e.name,
+        arguments: safeJson(e.args),
+        result: ""
+      });
+    } else if (e.type === "result") {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i].role === "tool" && !rows[i].result) {
+          rows[i].result = e.preview || `${e.chars} 字`;
+          break;
+        }
+      }
+    }
+  });
+
+  add({ role: "assistant", content: answer });
+
+  const tracePath = path.join(process.cwd(), "bench_trace.jsonl");
+  writeFileSync(tracePath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+
+  const result = {
+    answer: answer.trim() || "（这道题没有产出答案）",
+    outputs: [],
+    trace: tracePath
+  };
+
+  process.stdout.write(`<hb_result>\n${JSON.stringify(result)}\n</hb_result>\n`);
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((e) => {
+    console.error("运行失败：", e instanceof Error ? e.message : String(e));
+    process.exit(1);
+  });

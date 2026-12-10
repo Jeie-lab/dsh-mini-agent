@@ -156,3 +156,7 @@ vite.config.ts.timestamp-*
 .nx/workspace-data
 .nx/migrate-runs
 logs/
+probe.txt
+bench_trace.jsonl
+tmp/
+reports/

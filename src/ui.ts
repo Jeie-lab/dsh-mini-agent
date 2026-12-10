@@ -162,14 +162,59 @@ export async function typeOut(text: string) {
   if (!body.endsWith("\n")) process.stdout.write("\n");
 }
 
+// 表格：拆成格子，按显示宽度对齐。格内先剥掉 ** 和反引号，
+// 否则星号也算进宽度，整列会歪。
+function cells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/\|$/, "")
+    .split("|")
+    .map((c) => c.trim().replace(/cr-emphasis:0(.+?)cr-emphasis:1/g, "$1").replace(/`(.+?)`/g, "$1"));
+}
+
+function isRule(r: string[]): boolean {
+  return r.length > 0 && r.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function layout(rows: string[][]): string[] {
+  const cols = Math.max(...rows.map((r) => r.length));
+  const w: number[] = [];
+  for (let c = 0; c < cols; c++) w[c] = Math.max(...rows.map((r) => dw(r[c] ?? "")));
+  return rows.map((r, i) => {
+    const line = r.map((cell, c) => padTo(cell, w[c])).join("   ");
+    return i === 0 ? chalk.hex(GOLD).bold(line) : chalk.hex(CREAM)(line);
+  });
+}
+
+function tableBlock(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (/^\s*\|.+\|\s*$/.test(lines[i])) {
+      const rows: string[][] = [];
+      while (i < lines.length && /^\s*\|.+\|\s*$/.test(lines[i])) {
+        const r = cells(lines[i]);
+        if (!isRule(r)) rows.push(r);
+        i++;
+      }
+      if (rows.length) out.push(...layout(rows));
+      continue;
+    }
+    out.push(lines[i]);
+    i++;
+  }
+  return out.join("\n");
+}
+
 export function renderMarkdown(text: string): string {
-  return text
+  return tableBlock(text)
     .replace(/\r/g, "")
     .replace(/^###\s+(.+)$/gm, (_, t) => chalk.hex(GOLD)("▎ ") + chalk.hex(CREAM).bold(t))
     .replace(/^##\s+(.+)$/gm, (_, t) => "\n" + chalk.hex(CREAM).bold(t))
     .replace(/^#\s+(.+)$/gm, (_, t) => "\n" + chalk.hex("#fff8ec").bold(t))
-    .replace(/cr-emphasis:0([^*]+)cr-emphasis:1/g, (_, t) => chalk.hex("#fff8ec").bold(t))
-
+    .replace(/cr-emphasis:2([^*]+)cr-emphasis:3/g, (_, t) => chalk.hex("#fff8ec").bold(t))
     .replace(/`([^`]+)`/g, (_, t) => chalk.hex(GOLD)(t))
     .replace(/^\s*[-•]\s+(.+)$/gm, (_, t) => "  · " + t)
     .replace(/^>\s*(.+)$/gm, (_, t) => chalk.hex(DUST)("  │ " + t))
