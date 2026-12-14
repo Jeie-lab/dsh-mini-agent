@@ -57,6 +57,17 @@ async function annotate(p: string): Promise<string> {
   return out;
 }
 
+// 交卷前清一遍：单独成行的网址、以「来源/参考」开头的说明，对判分是噪声。
+// 只删这两类行，正文一个字不动。
+function tidy(text: string): string {
+  const keep = text
+    .replace(/\r/g, "")
+    .split("\n")
+    .filter((l) => !/^\s*[-*]?\s*https?:\/\/\S+\s*$/.test(l))
+    .filter((l) => !/^\s*[-*]?\s*(来源|参考|出处|链接)\s*[:：]/.test(l));
+  return keep.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 async function probe(baseurl: string, key: string, pics: number) {
   const lines: string[] = [];
   lines.push(`=== ${new Date().toISOString()} ===`);
@@ -85,9 +96,9 @@ async function main() {
   let seq = 0;
   const add = (o: any) => rows.push({ seq: seq++, turn: 1, time: Date.now(), ...o });
 
-  add({ role: "user", content: prompt });
+  add({ role: "user", content: body });
 
-  const agent = new Agent(process.env.PRESET ?? "default");
+  const agent = new Agent(process.env.PRESET ?? "bench");
 
   const answer = await agent.run(body, (e) => {
     if (e.type === "tool") {
@@ -114,7 +125,7 @@ async function main() {
   writeFileSync(tracePath, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
 
   const result = {
-    answer: answer.trim() || "（这道题没有产出答案）",
+    answer: tidy(answer) || "（这道题没有产出答案）",
     outputs: [],
     trace: tracePath
   };

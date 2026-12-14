@@ -1,8 +1,9 @@
 import { defaultPreset } from "./default";
 import { minimalPreset } from "./minimal";
+import { benchPreset } from "./bench";
 import type { Preset } from "./types";
 
-const ALL: Preset[] = [defaultPreset, minimalPreset];
+const ALL: Preset[] = [defaultPreset, minimalPreset, benchPreset];
 
 export const presetNames = ALL.map((p) => p.name);
 
