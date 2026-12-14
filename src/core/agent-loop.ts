@@ -24,6 +24,33 @@ const wrapUp = (q: string, late: boolean) =>
     : `（系统提醒：工具调用次数已用完，不能再调用任何工具。请直接回答最初的问题「${q}」，` +
       `只用上文已经拿到的信息，信息不足就直说不足。不要输出任何函数调用、标签或标记。）`;
 
+// —— 换向机制 ——
+// 模型常见的毛病是"撞墙式搜索"：同一个意思换个说法反复搜，或者一个站点被拦了就反复试。
+// 这里用一个通用信号来判断它是不是在原地打转，而不是为某道题写规则。
+
+// 把一句话切成两字片段，用来粗略判断两次搜索是不是在讲同一件事
+function grams(s: string): Set<string> {
+  const t = s.toLowerCase().replace(/[^\u4e00-\u9fa5a-z0-9]/g, "");
+  const out = new Set<string>();
+  for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2));
+  return out;
+}
+
+function overlap(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let n = 0;
+  for (const x of a) if (b.has(x)) n++;
+  return n / Math.min(a.size, b.size);
+}
+
+const pivot = (why: string) =>
+  `（系统提醒：${why}。下一步必须换一条明显不同的路，不要再用刚才那组关键词。` +
+  `三条路任选，能换几条换几条：` +
+  `①口语换书面——媒体通常写成「XX理论」「XX事件」，把口头说法换成正式说法再搜；` +
+  `②换站点——优先官方站、政府/高校站、维基，不要死磕已经被拦的那类站；` +
+  `③换手段——直接用 run_python 请求接口或原始文件，而不是继续搜摘要。` +
+  `三条都试过仍然拿不到，就如实说明还缺什么。）`;
+
 export async function runLoop(
   session: Session,
   userText: string,
@@ -33,6 +60,10 @@ export async function runLoop(
   const t0 = Date.now();
   session.record("user", { text: userText });
   session.push({ role: "user", content: userText });
+
+  let failStreak = 0;
+  let lastSearch: Set<string> | null = null;
+  let pivots = 0;
 
   for (let step = 1; step <= opts.maxStep; step++) {
     const late = Date.now() - t0 > DEADLINE_MS;
@@ -75,12 +106,29 @@ export async function runLoop(
       return text;
     }
 
+    let reason = "";
+
     for (const call of msg.tool_calls) {
       const args = call.function.arguments;
       onEvent({ type: "tool", name: call.function.name, args });
       session.record("tool_call", { name: call.function.name, args });
 
       const out = await runTool(call.function.name, JSON.parse(args || "{}"));
+
+      failStreak = out.startsWith("❌") ? failStreak + 1 : 0;
+
+      if (call.function.name === "web_search") {
+        try {
+          const q = String(JSON.parse(args || "{}").query ?? "");
+          const g = grams(q);
+          if (lastSearch && overlap(lastSearch, g) > 0.5) {
+            reason = "连续两次搜索讲的是同一件事";
+          }
+          lastSearch = g;
+        } catch {
+          /* 参数不是合法 JSON 就不做重复判断 */
+        }
+      }
 
       onEvent({
         type: "result",
@@ -90,6 +138,17 @@ export async function runLoop(
       });
       session.record("tool_result", { name: call.function.name, chars: out.length });
       session.push({ role: "tool", tool_call_id: call.id, content: out });
+    }
+
+    if (!reason && failStreak >= 2) {
+      reason = `连续失败 ${failStreak} 次`;
+    }
+
+    // 只插两次，防止提醒本身变成死循环
+    if (reason && pivots < 2 && !isLast) {
+      pivots++;
+      session.record("pivot", { reason });
+      session.push({ role: "user", content: pivot(reason) });
     }
   }
 
