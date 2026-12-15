@@ -69,8 +69,39 @@ function decodeEntities(s: string): string {
     .replace(/&amp;/gi, "&");
 }
 
-export function strip(html: string): string {
-  const withoutTags = html
+const DOC_EXT = /\.(pdf|docx?|xlsx?|pptx?|txt|csv)$/i;
+
+// 新闻里提一句「根据公告」，链接却挂在「公告」两个字上；
+// 直接去标签的话，模型只看到文字拿不到地址，没法顺着去读原文 PDF。
+function keepDocLinks(html: string, baseUrl: string): string {
+  const seen = new Set<string>();
+  return html.replace(
+    /<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+    (whole, href: string, inner: string) => {
+      let abs: URL;
+      try {
+        abs = new URL(decodeEntities(href.trim()), baseUrl);
+      } catch {
+        return whole;
+      }
+      if (!/^https?:$/.test(abs.protocol) || !DOC_EXT.test(abs.pathname)) return whole;
+
+      const label = inner
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60);
+      const u = abs.toString();
+      if (seen.has(u) || seen.size >= 8) return label || "文件";
+      seen.add(u);
+      return `${label || "文件"} [${u}]`;
+    }
+  );
+}
+
+export function strip(html: string, baseUrl = ""): string {
+  const source = baseUrl ? keepDocLinks(html, baseUrl) : html;
+  const withoutTags = source
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n")

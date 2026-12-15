@@ -189,7 +189,7 @@ export const fetchWebTool: Tool = {
     }
 
     const html = decodeBody(buf, res.headers.get("content-type") ?? "");
-    const text = strip(html).trim();
+    const text = strip(html, url).trim();
     if (text.length < 200) {
       throw new Error(`正文只有 ${text.length} 字，多半是反爬拦截或空壳页面，换一个来源`);
     }
