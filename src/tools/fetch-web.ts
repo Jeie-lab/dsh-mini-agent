@@ -1,4 +1,5 @@
 import type { Tool } from "./types";
+import { decodeBody, strip } from "./html";
 
 const ENGINES = ["bing.com", "google.com", "baidu.com", "so.com", "sogou.com", "yandex.com"];
 const seen = new Set<string>();
@@ -22,19 +23,6 @@ function key(url: string): string {
   } catch {
     return url;
   }
-}
-
-function strip(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "\n")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&[a-zA-Z]{2,8};/g, " ")
-    .replace(/[ \t\u3000]+/g, " ")
-    .replace(/\n{2,}/g, "\n");
 }
 
 const seg = new Intl.Segmenter("zh", { granularity: "word" });
@@ -123,7 +111,7 @@ export const fetchWebTool: Tool = {
       throw new Error(`HTTP ${res.status}${tail}`);
     }
 
-    const html = await res.text();
+    const html = decodeBody(Buffer.from(await res.arrayBuffer()), res.headers.get("content-type") ?? "");
     const text = strip(html).trim();
     if (text.length < 200) {
       throw new Error(`正文只有 ${text.length} 字，多半是反爬拦截或空壳页面，换一个来源`);
