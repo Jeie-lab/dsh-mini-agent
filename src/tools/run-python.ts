@@ -34,7 +34,7 @@ function guard(code: string) {
 export const runPythonTool: Tool = {
   name: "run_python",
   description:
-    "执行一段 Python 3 代码并返回运行输出。适合需要实时数值、批量请求、计算或排序的任务：例如调用公开接口取当前数据、一次查询多个地址、对结果排序取前几名。只能用标准库（urllib、json、re 等），没有 requests 和 pandas。可以联网。不能读写本机文件、不能起子进程。单次限时 10 秒，只打印结论，不要把整页原始数据打出来。",
+    "执行一段 Python 3 代码并返回运行输出。适合需要实时数值、批量请求、计算或排序的任务：例如调用公开接口取当前数据、一次查询多个地址、对结果排序取前几名。只能用标准库（urllib、json、re 等），没有 requests 和 pandas。可以联网。不能读写本机文件、不能起子进程。单次限时 10 秒。只打印你要的结论：接口返回 JSON 时先用 json.loads 解析、取出目标字段再 print，不要把原始响应截前几百个字直接打印（字段往往落在后面，会被截掉）。",
   parameters: {
     type: "object",
     properties: {
