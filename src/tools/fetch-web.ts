@@ -151,7 +151,7 @@ export const fetchWebTool: Tool = {
     },
     required: ["url"],
   },
-  timeoutMs: 25000,
+  timeoutMs: 18000,
   async run(args) {
     const url = String(args.url ?? "");
 

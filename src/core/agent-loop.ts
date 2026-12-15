@@ -94,10 +94,14 @@ export async function runLoop(
   let pivots = 0;
   let giveUps = 0;
   let step = 0;
+  let callMs = 0; // 最近一轮模型调用的耗时，用来估下一轮该留多少时间
 
   while (step < opts.maxStep + giveUps) {
     step++;
-    const late = Date.now() - t0 > DEADLINE_MS;
+    const elapsed = Date.now() - t0;
+    // 除了固定上限，还要给「最后一轮说话」留出时间：网关慢的时候单轮模型调用能拖到一二十秒，
+    // 只按固定秒数判断会在最后一轮刚发出去时被平台直接掐断。
+    const late = elapsed > DEADLINE_MS || (callMs > 0 && elapsed + callMs + 3000 > DEADLINE_MS);
     const isLast = step >= opts.maxStep + giveUps || late;
 
     onEvent({
@@ -113,7 +117,10 @@ export async function runLoop(
       ? [...session.messages, { role: "user" as const, content: wrapUp(userText, late) }]
       : session.messages;
 
+    const tCall = Date.now();
     const msg = await chat(msgs, isLast ? undefined : opts.schemas);
+    const took = Date.now() - tCall;
+    callMs = callMs ? Math.round(callMs * 0.5 + took * 0.5) : took;
     session.push(msg);
 
     if (!msg.tool_calls?.length) {
@@ -133,7 +140,9 @@ export async function runLoop(
 
       // 还有时间、第一行却是「查不到」→ 先不收卷，退回让它换一条路再查一轮。
       // 只拦一次，且这次不计入步数（换路是系统要求的，不该挤掉原本的工具轮次）。
-      if (!late && giveUps < 1 && isGiveUp(text)) {
+      // 图片 OCR 不出字的题不拦（题面已让如实说明看不了图）；网关太慢、留不够两轮时间时也不拦。
+      const room = Date.now() - t0 + 2 * callMs + 5000 < DEADLINE_MS;
+      if (!late && room && giveUps < 1 && process.env.OCR_EMPTY !== "1" && isGiveUp(text)) {
         giveUps++;
         session.record("retry", { reason: firstLine(text).slice(0, 80) });
         session.push(msg);

@@ -21,10 +21,11 @@ function safeJson(s: string): any {
 
 // 遇到图片就在这一层直接 OCR，把文字写进题目里。
 // 不靠模型自己想起来调工具——它上一轮一次都没调。
-async function annotate(p: string): Promise<string> {
+async function annotate(p: string): Promise<{ text: string; ocrFailed: boolean }> {
   let out = "";
   let i = 0;
   let n = 0;
+  let ocrFailed = false;
   while (true) {
     const a = p.indexOf("![", i);
     if (a < 0) {
@@ -49,12 +50,13 @@ async function annotate(p: string): Promise<string> {
     try {
       text = await readImageTool.run({ url });
     } catch (e) {
+      ocrFailed = true;
       text = `（自动 OCR 没有识别出文字：${e instanceof Error ? e.message : String(e)}。本机只有文字识别（OCR）能力，没有视觉理解能力，无法从像素判断画面内容；用 run_python 解析图片字节只能拿到编码/像素数据，得不到图意，也不要再调用 read_image 重试。如果题目依赖图中信息、又没有其他文字线索，请如实说明看不了图，不要编造。）`;
     }
     out += `\n[图片附件 ${n} 的识别结果，已自动 OCR，不必再用 fetch_web 去抓这个地址]\n${text}\n`;
     i = c + 1;
   }
-  return out;
+  return { text: out, ocrFailed };
 }
 
 // 交卷前清一遍：单独成行的网址、以「来源/参考」开头的说明，对判分是噪声。
@@ -87,7 +89,10 @@ async function main() {
     process.exit(2);
   }
 
-  const body = await annotate(prompt);
+  const ann = await annotate(prompt);
+  const body = ann.text;
+  // 图片 OCR 不出字时，题面已经让模型如实说明看不了图；这种题就别再强制换路重查，白耗时间。
+  process.env.OCR_EMPTY = ann.ocrFailed ? "1" : "0";
   await probe(baseurl, key, (body.match(/图片附件/g) ?? []).length);
 
   configure({ baseURL: baseurl, apiKey: key, model: process.env.MODEL ?? "deepseek-v4.1-flash" });
