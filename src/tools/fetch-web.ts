@@ -67,6 +67,33 @@ function pick(text: string, words: string[]): string {
   return (top.length ? top : paras.slice(0, 3)).join("\n").slice(0, 2000);
 }
 
+const UA_DESKTOP =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+const UA_MOBILE =
+  "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+const BASE_HEADERS: Record<string, string> = {
+  "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
+};
+
+// 有些站对桌面 UA 回 401/403，但移动端 UA 能读到；被拒时自动换一次 UA。
+async function fetchPage(url: string): Promise<Response> {
+  try {
+    let res = await fetch(url, { headers: { ...BASE_HEADERS, "user-agent": UA_DESKTOP } });
+    if (res.status === 401 || res.status === 403) {
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* 丢弃旧响应不影响重试 */
+      }
+      res = await fetch(url, { headers: { ...BASE_HEADERS, "user-agent": UA_MOBILE } });
+    }
+    return res;
+  } catch (e: any) {
+    const code = e?.cause?.code ?? e?.message ?? "未知";
+    throw new Error(`网络不通（${code}）`);
+  }
+}
+
 export const fetchWebTool: Tool = {
   name: "fetch_web",
   description:
@@ -90,19 +117,11 @@ export const fetchWebTool: Tool = {
     if (seen.has(k)) throw new Error("这一页本次对话已经读过了，换一个来源");
     seen.add(k);
 
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        headers: {
-          "user-agent":
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
-        },
-      });
-    } catch (e: any) {
-      const code = e?.cause?.code ?? e?.message ?? "未知";
-      throw new Error(`网络不通（${code}）`);
+    const res = await fetchPage(url);
+    if (!res.ok) {
+      const tail = res.status === 401 || res.status === 403 ? "（换移动端 UA 仍被拒）" : "";
+      throw new Error(`HTTP ${res.status}${tail}`);
     }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const html = await res.text();
     const text = strip(html).trim();
