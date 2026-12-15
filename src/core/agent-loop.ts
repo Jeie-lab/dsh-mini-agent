@@ -5,7 +5,7 @@ import type { Session } from "./session";
 export type Ev =
   | { type: "thinking"; label: string }
   | { type: "tool"; name: string; args: string }
-  | { type: "result"; name: string; chars: number; preview: string }
+  | { type: "result"; name: string; chars: number; preview: string; text: string }
   | { type: "answer"; text: string };
 
 type Opts = { schemas: any[]; maxStep: number };
@@ -134,7 +134,8 @@ export async function runLoop(
         type: "result",
         name: call.function.name,
         chars: out.length,
-        preview: out.slice(0, 50)
+        preview: out.slice(0, 50),
+        text: out.slice(0, 2000)
       });
       session.record("tool_result", { name: call.function.name, chars: out.length });
       session.push({ role: "tool", tool_call_id: call.id, content: out });

@@ -112,7 +112,7 @@ async function main() {
     } else if (e.type === "result") {
       for (let i = rows.length - 1; i >= 0; i--) {
         if (rows[i].role === "tool" && !rows[i].result) {
-          rows[i].result = e.preview || `${e.chars} 字`;
+          rows[i].result = (e.text || e.preview || `${e.chars} 字`).slice(0, 2000);
           break;
         }
       }
