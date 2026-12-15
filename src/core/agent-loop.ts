@@ -51,6 +51,33 @@ const pivot = (why: string) =>
   `③换手段——直接用 run_python 请求接口或原始文件，而不是继续搜摘要。` +
   `三条都试过仍然拿不到，就如实说明还缺什么。）`;
 
+// —— 交卷前再试一次 ——
+// 模型有时查了两三轮没找到，就顺着写「查不到」「未披露」交卷，
+// 但手里还有步数、也还有没走过的路。这里不替它想答案，只拦一道：
+// 第一行是这类结论且还有时间，就退回让它换一条没走过的路再查一轮，只拦一次。
+const GIVE_UP =
+  /查不到|查无|未找到|没有找到|没找到|未披露|没有披露|未公开|没有公开|无法确认|无法确定|无法核实|难以确认|无法查证|暂时无法|尚不明确|没有可靠|没有相关|不清楚|不确定|未知/;
+
+function firstLine(text: string): string {
+  return (
+    text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find(Boolean) ?? ""
+  );
+}
+
+function isGiveUp(text: string): boolean {
+  const line = firstLine(text);
+  return line.length > 0 && line.length <= 60 && GIVE_UP.test(line);
+}
+
+const retryAsk =
+  `（系统提醒：你刚才的作答第一行给的是「查不到 / 未披露 / 无法确认」这类结论，但工具调用次数还没用完。` +
+  `交卷之前，请再换一条没走过的路查一次：换一组关键词或换成正式说法、换一类站点、` +
+  `或者直接读原始文件、公开接口；不要重复之前已经做过的查询。` +
+  `查到证据就把第一行改成具体答案；再查一轮仍然拿不到，再如实说明查不到。不要输出任何函数调用、标签或标记。）`;
+
 export async function runLoop(
   session: Session,
   userText: string,
@@ -64,10 +91,13 @@ export async function runLoop(
   let failStreak = 0;
   let lastSearch: Set<string> | null = null;
   let pivots = 0;
+  let giveUps = 0;
+  let step = 0;
 
-  for (let step = 1; step <= opts.maxStep; step++) {
+  while (step < opts.maxStep + giveUps) {
+    step++;
     const late = Date.now() - t0 > DEADLINE_MS;
-    const isLast = step === opts.maxStep || late;
+    const isLast = step >= opts.maxStep + giveUps || late;
 
     onEvent({
       type: "thinking",
@@ -98,6 +128,17 @@ export async function runLoop(
           }
         ]);
         text = again.content ?? text;
+      }
+
+      // 还有时间、第一行却是「查不到」→ 先不收卷，退回让它换一条路再查一轮。
+      // 只拦一次，且这次不计入步数（换路是系统要求的，不该挤掉原本的工具轮次）。
+      if (!late && giveUps < 1 && isGiveUp(text)) {
+        giveUps++;
+        session.record("retry", { reason: firstLine(text).slice(0, 80) });
+        session.push(msg);
+        session.push({ role: "user", content: retryAsk });
+        step--;
+        continue;
       }
 
       session.record("assistant", { text });
