@@ -1,5 +1,7 @@
 import type { Tool } from "./types";
 import { decodeBody, strip } from "./html";
+import path from "node:path";
+import { extractText, getDocumentProxy } from "unpdf";
 
 const ENGINES = ["bing.com", "google.com", "baidu.com", "so.com", "sogou.com", "yandex.com"];
 const seen = new Set<string>();
@@ -36,23 +38,53 @@ function terms(s: string): string[] {
   return [...out];
 }
 
-function pick(text: string, words: string[]): string {
-  const paras = text
-    .split("\n")
-    .map((p) => p.trim())
-    .filter((p) => p.length > 30);
-  if (!paras.length) return text.slice(0, 2000);
-  if (!words.length) return paras.slice(0, 6).join("\n").slice(0, 2000);
+// 网页按 <p> 换行，PDF 按物理行换行。统一切成一百来字的块再来打分，
+// 否则 PDF 里一行只有二三十字，按行过滤会被整段丢掉。
+function chunks(text: string): string[] {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const out: string[] = [];
+  let cur = "";
+  for (const l of lines) {
+    cur = cur ? `${cur}\n${l}` : l;
+    if (cur.length >= 120) {
+      out.push(cur);
+      cur = "";
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
 
-  const scored = paras.map((p, i) => {
-    const low = p.toLowerCase();
-    let hit = 0;
-    for (const w of words) if (low.includes(w)) hit++;
-    return { p, s: hit * 10 + (i < 5 ? 3 : 0) - p.length / 3000 };
-  });
-  scored.sort((a, b) => b.s - a.s);
-  const top = scored.filter((x) => x.s > 5).slice(0, 3).map((x) => x.p);
-  return (top.length ? top : paras.slice(0, 3)).join("\n").slice(0, 2000);
+function pick(text: string, words: string[]): string {
+  const paras = chunks(text).filter((p) => p.length > 30);
+  if (!paras.length) return text.slice(0, 2000);
+  if (!words.length) return paras.slice(0, 4).join("\n").slice(0, 2000);
+
+  const scored = paras
+    .map((p, i) => {
+      const low = p.toLowerCase();
+      let hit = 0;
+      for (const w of words) if (low.includes(w)) hit++;
+      return { p, i, s: hit * 10 + (i < 5 ? 3 : 0) - p.length / 3000 };
+    })
+    .filter((x) => x.s > 5)
+    .sort((a, b) => b.s - a.s);
+
+  if (!scored.length) return paras.slice(0, 4).join("\n").slice(0, 2000);
+
+  // 命中的块按原文顺序拼回去，总量控制在 1800 字以内
+  const chosen: typeof scored = [];
+  let total = 0;
+  for (const x of scored) {
+    chosen.push(x);
+    total += x.p.length + 1;
+    if (total >= 1800) break;
+  }
+  chosen.sort((a, b) => a.i - b.i);
+  return chosen.map((x) => x.p).join("\n").slice(0, 2000);
 }
 
 const UA_DESKTOP =
@@ -82,10 +114,35 @@ async function fetchPage(url: string): Promise<Response> {
   }
 }
 
+const MAX_PDF_BYTES = 30 * 1024 * 1024;
+
+function isPdf(res: Response, buf: Buffer): boolean {
+  const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (ct.includes("pdf")) return true;
+  return buf.subarray(0, 1024).toString("latin1").trimStart().startsWith("%PDF-");
+}
+
+// 公告、财报这类 PDF 指定简体字去查，正文可能是繁体，所以要靠调用方给的 focus 词去命中。
+function extractPdfText(buf: Buffer): Promise<{ pages: number; text: string }> {
+  return (async () => {
+    // pdf.js 默认不带中文 CMap，不传 cMapUrl 的话中文会全部丢失，只剩数字和字母
+    const base = path.dirname(require.resolve("pdfjs-dist/package.json"));
+    const doc = await getDocumentProxy(new Uint8Array(buf), {
+      cMapUrl: path.join(base, "cmaps") + path.sep,
+      cMapPacked: true,
+      standardFontDataUrl: path.join(base, "standard_fonts") + path.sep,
+      verbosity: 0
+    });
+    const { totalPages, text } = await extractText(doc, { mergePages: true });
+    const s = Array.isArray(text) ? text.join("\n") : String(text ?? "");
+    return { pages: totalPages, text: s };
+  })();
+}
+
 export const fetchWebTool: Tool = {
   name: "fetch_web",
   description:
-    "读取一个具体网页的正文。不要传搜索引擎的结果页（地址里带 /search 或 ?q= 的），那是目录不是文章；从搜索结果里挑一条具体链接来读。可用 focus 说明你要找什么（两三个关键词），只会回最相关的几段，最多 2000 字。同一页一次对话只读一次。",
+    "读取一个具体网页或 PDF 的正文，最多回 2000 字。公告、财报、研报的 .pdf 直链可以直接传，会提取文字层。不要传搜索引擎的结果页（地址里带 /search 或 ?q= 的），那是目录不是文章；从搜索结果里挑一条具体链接来读。可用 focus 说明你要找什么（两三个关键词），只会回最相关的几段。同一页一次对话只读一次。",
   parameters: {
     type: "object",
     properties: {
@@ -94,6 +151,7 @@ export const fetchWebTool: Tool = {
     },
     required: ["url"],
   },
+  timeoutMs: 25000,
   async run(args) {
     const url = String(args.url ?? "");
 
@@ -111,13 +169,32 @@ export const fetchWebTool: Tool = {
       throw new Error(`HTTP ${res.status}${tail}`);
     }
 
-    const html = decodeBody(Buffer.from(await res.arrayBuffer()), res.headers.get("content-type") ?? "");
+    const len = Number(res.headers.get("content-length") ?? 0);
+    if (len > MAX_PDF_BYTES) {
+      throw new Error(`文件太大（${Math.round(len / 1048576)}MB），读不了`);
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    const focus = terms(String(args.focus ?? ""));
+
+    if (isPdf(res, buf)) {
+      if (buf.length > MAX_PDF_BYTES) throw new Error(`文件太大（${Math.round(buf.length / 1048576)}MB），读不了`);
+      const { pages, text } = await extractPdfText(buf);
+      const clean = text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      if (clean.length < 100) {
+        throw new Error("这个 PDF 提取不到文字（可能是扫描件），换一个来源或找带文字层的版本");
+      }
+      const body = pick(clean, focus);
+      return `${body}\n\n[PDF 共 ${pages} 页]\n[${url}]`;
+    }
+
+    const html = decodeBody(buf, res.headers.get("content-type") ?? "");
     const text = strip(html).trim();
     if (text.length < 200) {
       throw new Error(`正文只有 ${text.length} 字，多半是反爬拦截或空壳页面，换一个来源`);
     }
 
-    const body = pick(text, terms(String(args.focus ?? "")));
+    const body = pick(text, focus);
     return `${body}\n\n[${url}]`;
   },
 };

@@ -56,7 +56,7 @@ export async function runTool(name: string, args: any): Promise<string> {
   }
 
   try {
-    const out = await withTimeout(tool.run(args), TIMEOUT_MS);
+    const out = await withTimeout(tool.run(args), tool.timeoutMs ?? TIMEOUT_MS);
     if (cache.size > 100) cache.clear();
     cache.set(key, out);
     return out;
