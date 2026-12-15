@@ -6,6 +6,8 @@ export type Ev =
   | { type: "thinking"; label: string }
   | { type: "tool"; name: string; args: string }
   | { type: "result"; name: string; chars: number; preview: string; text: string }
+  | { type: "reminder"; text: string }
+  | { type: "retry"; text: string; ask: string }
   | { type: "answer"; text: string };
 
 type Opts = { schemas: any[]; maxStep: number };
@@ -113,9 +115,11 @@ export async function runLoop(
           : `第 ${step} 轮 · 思考中`
     });
 
+    const wrap = isLast ? wrapUp(userText, late) : "";
     const msgs = isLast
-      ? [...session.messages, { role: "user" as const, content: wrapUp(userText, late) }]
+      ? [...session.messages, { role: "user" as const, content: wrap }]
       : session.messages;
+    if (isLast) onEvent({ type: "reminder", text: wrap });
 
     const tCall = Date.now();
     const msg = await chat(msgs, isLast ? undefined : opts.schemas);
@@ -145,6 +149,7 @@ export async function runLoop(
       if (!late && room && giveUps < 1 && process.env.OCR_EMPTY !== "1" && isGiveUp(text)) {
         giveUps++;
         session.record("retry", { reason: firstLine(text).slice(0, 80) });
+        onEvent({ type: "retry", text, ask: retryAsk });
         session.push(msg);
         session.push({ role: "user", content: retryAsk });
         step--;
@@ -199,8 +204,10 @@ export async function runLoop(
     // 只插两次，防止提醒本身变成死循环
     if (reason && pivots < 2 && !isLast) {
       pivots++;
+      const tip = pivot(reason);
       session.record("pivot", { reason });
-      session.push({ role: "user", content: pivot(reason) });
+      session.push({ role: "user", content: tip });
+      onEvent({ type: "reminder", text: tip });
     }
   }
 

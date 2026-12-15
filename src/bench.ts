@@ -114,6 +114,12 @@ async function main() {
         arguments: safeJson(e.args),
         result: ""
       });
+    } else if (e.type === "retry") {
+      // 系统把「查不到」的初稿退回、让它换路重查：初稿和提醒都是模型真实看到的，记进 trace
+      add({ role: "assistant", content: e.text });
+      add({ role: "user", content: e.ask });
+    } else if (e.type === "reminder") {
+      add({ role: "user", content: e.text });
     } else if (e.type === "result") {
       for (let i = rows.length - 1; i >= 0; i--) {
         if (rows[i].role === "tool" && !rows[i].result) {
