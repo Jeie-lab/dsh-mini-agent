@@ -49,7 +49,7 @@ async function annotate(p: string): Promise<string> {
     try {
       text = await readImageTool.run({ url });
     } catch (e) {
-      text = `（自动读图失败：${e instanceof Error ? e.message : String(e)}；仍可用 read_image 工具手动再试 ${url}）`;
+      text = `（自动读图没有识别出文字：${e instanceof Error ? e.message : String(e)}。这多半是照片、实物或图形。本机没有视觉能力，不要调用 read_image 再试，也不要用 run_python 解析图片字节；直接按题意做合理判断，把时间留给检索和作答。）`;
     }
     out += `\n[图片附件 ${n} 的识别结果，已自动 OCR，不必再用 fetch_web 去抓这个地址]\n${text}\n`;
     i = c + 1;
