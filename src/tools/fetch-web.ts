@@ -2,7 +2,6 @@ import type { Tool } from "./types";
 import { decodeBody, strip } from "./html";
 import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
-import { firecrawlScrape } from "./firecrawl";
 
 const ENGINES = ["bing.com", "google.com", "baidu.com", "so.com", "sogou.com", "yandex.com"];
 const seen = new Set<string>();
@@ -140,89 +139,6 @@ function extractPdfText(buf: Buffer): Promise<{ pages: number; text: string }> {
   })();
 }
 
-// Markdown 里图片链接、空行、纯符号不算正文；防止把登录壳页当成正文交差
-function meaningfulLen(md: string): number {
-  const t = md
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[#>*_`~\-|]/g, " ");
-  return t.replace(/\s+/g, "").length;
-}
-
-async function viaFirecrawl(url: string, focus: string[]): Promise<string | null> {
-  try {
-    const md = await firecrawlScrape(url, 9000);
-    if (meaningfulLen(md) < 150) return null;
-    return `${pick(md.trim(), focus)}\n\n[${url}]`;
-  } catch {
-    return null;
-  }
-}
-
-// 抓一页正文：本地 fetch 优先（快、熟），失败或只拿到空壳页时用 Firecrawl 渲染兜底。
-// 不记「已读过」，工具入口和预检索共用这一份实现。
-export async function readPage(args: any): Promise<string> {
-  const url = String(args.url ?? "");
-  if (!/^https?:\/\//.test(url)) throw new Error("地址必须以 http 或 https 开头");
-  if (isSearchPage(url)) {
-    throw new Error("这是搜索结果页，里面没有正文。请从结果里挑一条具体链接再读");
-  }
-  const focus = terms(String(args.focus ?? ""));
-
-  let res: Response | null = null;
-  let buf: Buffer | null = null;
-  let failMsg = "";
-  try {
-    res = await fetchPage(url);
-    if (!res.ok) {
-      const tail = res.status === 401 || res.status === 403 ? "（换移动端 UA 仍被拒）" : "";
-      failMsg = `HTTP ${res.status}${tail}`;
-      res = null;
-    } else {
-      const len = Number(res.headers.get("content-length") ?? 0);
-      if (len > MAX_PDF_BYTES) {
-        throw new Error(`文件太大（${Math.round(len / 1048576)}MB），读不了`);
-      }
-      buf = Buffer.from(await res.arrayBuffer());
-    }
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    if (/^文件太大/.test(msg)) throw e;
-    failMsg = msg;
-  }
-
-  if (res && buf) {
-    if (isPdf(res, buf)) {
-      if (buf.length > MAX_PDF_BYTES) throw new Error(`文件太大（${Math.round(buf.length / 1048576)}MB），读不了`);
-      try {
-        const { pages, text } = await extractPdfText(buf);
-        const clean = text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-        if (clean.length >= 100) {
-          return `${pick(clean, focus)}\n\n[PDF 共 ${pages} 页]\n[${url}]`;
-        }
-      } catch {
-        /* PDF 本地解析失败时，再让 Firecrawl 试一次 */
-      }
-      const fc = await viaFirecrawl(url, focus);
-      if (fc) return fc;
-      throw new Error("这个 PDF 提取不到文字（可能是扫描件），换一个来源或找带文字层的版本");
-    }
-
-    const html = decodeBody(buf, res.headers.get("content-type") ?? "");
-    const text = strip(html, url).trim();
-    if (text.length >= 200) {
-      return `${pick(text, focus)}\n\n[${url}]`;
-    }
-    const fc = await viaFirecrawl(url, focus);
-    if (fc) return fc;
-    throw new Error(`正文只有 ${text.length} 字，多半是反爬拦截或空壳页面，换一个来源`);
-  }
-
-  const fc = await viaFirecrawl(url, focus);
-  if (fc) return fc;
-  throw new Error(failMsg || "抓取失败");
-}
-
 export const fetchWebTool: Tool = {
   name: "fetch_web",
   description:
@@ -247,6 +163,38 @@ export const fetchWebTool: Tool = {
     if (seen.has(k)) throw new Error("这一页本次对话已经读过了，换一个来源");
     seen.add(k);
 
-    return await readPage(args);
+    const res = await fetchPage(url);
+    if (!res.ok) {
+      const tail = res.status === 401 || res.status === 403 ? "（换移动端 UA 仍被拒）" : "";
+      throw new Error(`HTTP ${res.status}${tail}`);
+    }
+
+    const len = Number(res.headers.get("content-length") ?? 0);
+    if (len > MAX_PDF_BYTES) {
+      throw new Error(`文件太大（${Math.round(len / 1048576)}MB），读不了`);
+    }
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    const focus = terms(String(args.focus ?? ""));
+
+    if (isPdf(res, buf)) {
+      if (buf.length > MAX_PDF_BYTES) throw new Error(`文件太大（${Math.round(buf.length / 1048576)}MB），读不了`);
+      const { pages, text } = await extractPdfText(buf);
+      const clean = text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+      if (clean.length < 100) {
+        throw new Error("这个 PDF 提取不到文字（可能是扫描件），换一个来源或找带文字层的版本");
+      }
+      const body = pick(clean, focus);
+      return `${body}\n\n[PDF 共 ${pages} 页]\n[${url}]`;
+    }
+
+    const html = decodeBody(buf, res.headers.get("content-type") ?? "");
+    const text = strip(html, url).trim();
+    if (text.length < 200) {
+      throw new Error(`正文只有 ${text.length} 字，多半是反爬拦截或空壳页面，换一个来源`);
+    }
+
+    const body = pick(text, focus);
+    return `${body}\n\n[${url}]`;
   },
 };

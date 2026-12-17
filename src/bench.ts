@@ -2,7 +2,6 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { configure } from "./core/llm";
 import { Agent } from "./core/agent";
-import { preretrieve } from "./core/preretrieve";
 import { readImageTool } from "./tools/read-image";
 
 const PROBE = path.join(process.env.HOME ?? "/root", "agent-core", "probe.txt");
@@ -91,31 +90,18 @@ async function main() {
   }
 
   const ann = await annotate(prompt);
-  let body = ann.text;
+  const body = ann.text;
   // 图片 OCR 不出字时，题面已经让模型如实说明看不了图；这种题就别再强制换路重查，白耗时间。
   process.env.OCR_EMPTY = ann.ocrFailed ? "1" : "0";
   await probe(baseurl, key, (body.match(/图片附件/g) ?? []).length);
 
   configure({ baseURL: baseurl, apiKey: key, model: process.env.MODEL ?? "deepseek-v4.1-flash" });
 
-  // 模型开口前先做一轮确定性预检索：多方向搜、并发抓原文，拼成资料块放进题面。
-  // 预检图（OCR 无字）和显式关闭时不跑。
-  const pre =
-    ann.ocrFailed || process.env.PRERETRIEVE === "0"
-      ? { text: "", calls: [] as { name: string; args: any; result: string }[] }
-      : await preretrieve(body);
-  if (pre.text) body += pre.text;
-
   const rows: any[] = [];
   let seq = 0;
   const add = (o: any) => rows.push({ seq: seq++, turn: 1, time: Date.now(), ...o });
 
   add({ role: "user", content: body });
-  // 预检索的搜索/抓取也如实记进 trace，作为合法工具调用记录
-  for (const c of pre.calls) {
-    add({ role: "assistant", content: "" });
-    add({ role: "tool", name: c.name, arguments: c.args, result: c.result });
-  }
 
   const agent = new Agent(process.env.PRESET ?? "bench");
 
