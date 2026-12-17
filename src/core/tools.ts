@@ -1,4 +1,5 @@
 import { fetchWebTool } from "../tools/fetch-web";
+import { fetchListTool } from "../tools/fetch-list";
 import { webSearchTool } from "../tools/web-search";
 import { imageSearchTool } from "../tools/image-search";
 import { runPythonTool } from "../tools/run-python";
@@ -7,7 +8,7 @@ import { readImageTool } from "../tools/read-image";
 
 import type { Tool } from "../tools/types";
 
-export const tools: Tool[] = [fetchWebTool, webSearchTool, imageSearchTool, runPythonTool, readImageTool];
+export const tools: Tool[] = [fetchWebTool, fetchListTool, webSearchTool, imageSearchTool, runPythonTool, readImageTool];
 
 export const toolSchemas = tools.map((t) => ({
   type: "function" as const,
