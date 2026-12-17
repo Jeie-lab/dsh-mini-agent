@@ -97,6 +97,8 @@ export async function runLoop(
   let giveUps = 0;
   let step = 0;
   let callMs = 0; // 最近一轮模型调用的耗时，用来估下一轮该留多少时间
+  let modelToolCalls = 0; // 模型自己发起过的工具调用次数（不是系统预取）
+  let forcedSearch = 0;
 
   while (step < opts.maxStep + giveUps) {
     step++;
@@ -142,6 +144,21 @@ export async function runLoop(
         text = again.content ?? text;
       }
 
+      // 平台要求：必须有模型自己发起的工具调用，检索类题也不该凭记忆直接作答。
+      // 还一次工具都没调过就交卷时，先退回让它至少查一次再答；只拦一次，不占步数。
+      if (!isLast && !late && modelToolCalls === 0 && forcedSearch < 1) {
+        forcedSearch++;
+        const ask =
+          "（系统提醒：作答前必须先调用至少一次工具（如 web_search、fetch_web）核查信息。请现在调用工具，" +
+          "拿到结果后再给出最终答案；不要直接输出最终答案。）";
+        session.record("force_search", {});
+        onEvent({ type: "retry", text, ask });
+        session.push(msg);
+        session.push({ role: "user", content: ask });
+        step--;
+        continue;
+      }
+
       // 还有时间、第一行却是「查不到」→ 先不收卷，退回让它换一条路再查一轮。
       // 只拦一次，且这次不计入步数（换路是系统要求的，不该挤掉原本的工具轮次）。
       // 图片 OCR 不出字的题不拦（题面已让如实说明看不了图）；网关太慢、留不够两轮时间时也不拦。
@@ -166,6 +183,7 @@ export async function runLoop(
 
     for (const call of msg.tool_calls) {
       const args = call.function.arguments;
+      modelToolCalls++;
       onEvent({ type: "tool", name: call.function.name, args });
       session.record("tool_call", { name: call.function.name, args });
 
