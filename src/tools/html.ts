@@ -99,8 +99,76 @@ function keepDocLinks(html: string, baseUrl: string): string {
   );
 }
 
+const MAX_TABLE_ROWS = 80;
+const MAX_CELL_CHARS = 200;
+
+function cellText(html: string): string {
+  return decodeEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<br\s*\/?>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+  )
+    .replace(/[\s\u3000]+/g, " ")
+    .trim()
+    .slice(0, MAX_CELL_CHARS);
+}
+
+// 统计类的题常要读网页里的表格。以前直接去标签，单元格之间只剩空格，
+// 列和列对不上，数字和表头分不清。这里把像样的数据表转成一行一行的「| 格 | 格 |」。
+// 只有一行、或只有一列的布局表不转，避免老式页面整页变成一列碎词。
+function renderTable(block: string): string | null {
+  const rows: string[][] = [];
+  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let tr: RegExpExecArray | null;
+  while ((tr = trRe.exec(block))) {
+    const cells: string[] = [];
+    const cellRe = /<(t[dh])\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+    let c: RegExpExecArray | null;
+    while ((c = cellRe.exec(tr[1]))) {
+      const span = Number(/colspan\s*=\s*["']?(\d+)/i.exec(c[2])?.[1] ?? 1);
+      cells.push(cellText(c[3]));
+      for (let i = 1; i < Math.min(span, 20); i++) cells.push("");
+    }
+    if (cells.some((x) => x)) rows.push(cells);
+  }
+  if (rows.length < 2) return null;
+  const width = Math.max(...rows.map((r) => r.length));
+  if (width < 2) return null;
+
+  const shown = rows.slice(0, MAX_TABLE_ROWS);
+  const lines = shown.map((r) => {
+    const cells = r.slice();
+    while (cells.length < width) cells.push("");
+    return "| " + cells.join(" | ") + " |";
+  });
+  if (rows.length > MAX_TABLE_ROWS) lines.push(`（表格共 ${rows.length} 行，只列了前 ${MAX_TABLE_ROWS} 行）`);
+  return lines.join("\n");
+}
+
+// 先把表格换成占位符，其余正文照旧去标签，最后再把占位符还原成表格文字。
+// 从最内层开始匹配，嵌套表的内层也能保住。
+function protectTables(html: string): { html: string; tables: string[] } {
+  const tables: string[] = [];
+  let out = html;
+  for (let pass = 0; pass < 3; pass++) {
+    let changed = false;
+    out = out.replace(/<table\b((?:(?!<table\b)[\s\S])*?)<\/table>/gi, (m) => {
+      const t = renderTable(m);
+      if (!t) return m;
+      changed = true;
+      tables.push(t);
+      return `\n\u0000T${tables.length - 1}\u0000\n`;
+    });
+    if (!changed) break;
+  }
+  return { html: out, tables };
+}
+
 export function strip(html: string, baseUrl = ""): string {
-  const source = baseUrl ? keepDocLinks(html, baseUrl) : html;
+  const { html: bare, tables } = protectTables(html);
+  const source = baseUrl ? keepDocLinks(bare, baseUrl) : bare;
   const withoutTags = source
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
@@ -108,7 +176,16 @@ export function strip(html: string, baseUrl = ""): string {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
 
-  return decodeEntities(withoutTags)
+  let text = decodeEntities(withoutTags)
     .replace(/[ \t\u3000]+/g, " ")
     .replace(/\n{2,}/g, "\n");
+
+  if (tables.length) {
+    for (let i = 0; i < 4; i++) {
+      if (!text.includes("\u0000T")) break;
+      text = text.replace(/\u0000T(\d+)\u0000/g, (_, d: string) => `\n${tables[Number(d)]}\n`);
+    }
+    text = text.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n");
+  }
+  return text;
 }
