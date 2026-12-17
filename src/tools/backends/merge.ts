@@ -1,8 +1,9 @@
 import type { Hit } from "./types";
 import { serper } from "./serper";
 import { tavily } from "./tavily";
+import { firecrawlSearch } from "./firecrawl-search";
 
-const BACKENDS = [serper, tavily];
+const BACKENDS = [serper, tavily, firecrawlSearch];
 
 // 中文没有空格，整句拿去 includes 永远对不上，
 // 所以先按 2 字一组切成词，再按词算命中。

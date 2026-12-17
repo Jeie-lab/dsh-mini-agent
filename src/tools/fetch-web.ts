@@ -149,10 +149,26 @@ function meaningfulLen(md: string): number {
   return t.replace(/\s+/g, "").length;
 }
 
+// 登录页、验证码页、必须开 JS 才能显示的页，去掉标签也有两三百字，但不是正文。
+// 短页面里命中这些特征就不拿来交差，换 Firecrawl 再试或直接放弃。
+export function looksLikeShell(text: string): boolean {
+  if (text.length >= 1200) return false;
+  const t = text.slice(0, 1200);
+  if (
+    /请(?:先)?登录|登录后(?:查看|继续|可见)|扫码登录|账号登录|立即登录|安全验证|人机验证|滑块验证|拖动滑块|访问过于频繁|captcha|verify you are human|checking your browser|enable javascript|请开启\s*javascript|请启用\s*javascript|浏览器版本过低/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  if (/立即前往/.test(t) && /登录|注册|验证/.test(t) && t.length < 400) return true;
+  return false;
+}
+
 async function viaFirecrawl(url: string, focus: string[]): Promise<string | null> {
   try {
     const md = await firecrawlScrape(url, 9000);
-    if (meaningfulLen(md) < 150) return null;
+    if (meaningfulLen(md) < 150 || looksLikeShell(md)) return null;
     return `${pick(md.trim(), focus)}\n\n[${url}]`;
   } catch {
     return null;
@@ -210,11 +226,14 @@ export async function readPage(args: any): Promise<string> {
 
     const html = decodeBody(buf, res.headers.get("content-type") ?? "");
     const text = strip(html, url).trim();
-    if (text.length >= 200) {
+    if (text.length >= 200 && !looksLikeShell(text)) {
       return `${pick(text, focus)}\n\n[${url}]`;
     }
     const fc = await viaFirecrawl(url, focus);
     if (fc) return fc;
+    if (looksLikeShell(text)) {
+      throw new Error("这一页是登录或安全验证页面，正文要登录后才看得到，换一个来源");
+    }
     throw new Error(`正文只有 ${text.length} 字，多半是反爬拦截或空壳页面，换一个来源`);
   }
 
