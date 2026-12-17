@@ -1,9 +1,10 @@
-import type { Hit } from "./types";
+import type { Backend, Hit } from "./types";
 import { serper } from "./serper";
 import { tavily } from "./tavily";
 import { firecrawlSearch } from "./firecrawl-search";
 
-const BACKENDS = [serper, tavily, firecrawlSearch];
+const PRIMARY = [serper, tavily];
+// 免密钥端点有限流（平台上网关里实测第 6 次起 429），只在主后端结果太薄时才补它
 
 // 中文没有空格，整句拿去 includes 永远对不上，
 // 所以先按 2 字一组切成词，再按词算命中。
@@ -66,29 +67,7 @@ function rate(hit: Hit, words: string[], seenBy: number) {
   return { s, coverage };
 }
 
-export async function searchAll(query: string, n = 3): Promise<string> {
-  const results = await Promise.all(
-    BACKENDS.map(async (b) => {
-      try {
-        return { name: b.name, hits: await b.search(query, 10), err: "" };
-      } catch (e) {
-        return {
-          name: b.name,
-          hits: [] as Hit[],
-          err: e instanceof Error ? e.message : String(e)
-        };
-      }
-    })
-  );
-
-  const raw = results.reduce((a, r) => a + r.hits.length, 0);
-  const counts = results
-    .map((r) => (r.err ? `${r.name} 失败(${r.err})` : `${r.name} ${r.hits.length} 条`))
-    .join(" + ");
-  if (raw === 0) throw new Error(`所有后端都没结果：${counts}`);
-
-  const words = tokenize(query);
-
+function mergeHits(results: { hits: Hit[] }[]): Map<string, { hit: Hit; seenBy: number }> {
   const merged = new Map<string, { hit: Hit; seenBy: number }>();
   for (const r of results) {
     for (const h of r.hits) {
@@ -99,6 +78,38 @@ export async function searchAll(query: string, n = 3): Promise<string> {
       else merged.set(key, { hit: h, seenBy: 1 });
     }
   }
+  return merged;
+}
+
+export async function searchAll(query: string, n = 3): Promise<string> {
+  const run = async (b: Backend) => {
+    try {
+      return { name: b.name, hits: await b.search(query, 10), err: "" };
+    } catch (e) {
+      return {
+        name: b.name,
+        hits: [] as Hit[],
+        err: e instanceof Error ? e.message : String(e)
+      };
+    }
+  };
+
+  const results: { name: string; hits: Hit[]; err: string }[] = await Promise.all(PRIMARY.map(run));
+  let merged = mergeHits(results);
+
+  // serper/tavily 收集到的去重结果不足 4 条（额度耗尽、冷门查询、被限流）时才动用 Firecrawl。
+  if (merged.size < 4) {
+    results.push(await run(firecrawlSearch));
+    merged = mergeHits(results);
+  }
+
+  const raw = results.reduce((a, r) => a + r.hits.length, 0);
+  const counts = results
+    .map((r) => (r.err ? `${r.name} 失败(${r.err})` : `${r.name} ${r.hits.length} 条`))
+    .join(" + ");
+  if (raw === 0) throw new Error(`所有后端都没结果：${counts}`);
+
+  const words = tokenize(query);
 
   const ranked = [...merged.values()]
     .map((m) => ({ ...m, ...rate(m.hit, words, m.seenBy) }))
