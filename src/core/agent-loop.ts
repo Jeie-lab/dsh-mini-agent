@@ -81,6 +81,26 @@ const retryAsk =
   `这一轮请至少再调用一次工具（换一组关键词、换一个接口或换一种解析方式），拿到结果再作答，工具仍然可用。` +
   `查到证据就把第一行改成具体答案；再查一轮仍然拿不到，再如实说明查不到。）`;
 
+// —— 核对员（可选，VERIFY=1 打开）——
+// 草稿出来后，让同一个平台模型只依据已抓到的材料做一次核对：只查证据，不替它搜答案。
+const VERIFY = process.env.VERIFY === "1";
+
+const verifyPrompt = (q: string, draft: string, material: string) =>
+  `你是核对员。下面有题目、已抓取到的材料（可能被截断）和一份草稿答案。` +
+  `只依据这些材料核对草稿：1) 第一行是否正面回答了题目问的每个要素；2) 关键数字、人名、日期、归属是否有材料支持；` +
+  `3) 是否漏掉了材料里已经出现的关键事实。不要凭记忆补充材料以外的知识。` +
+  `没有问题就只输出一行：OK\n有问题就只输出一行：问题：<一句话说明>\n` +
+  `题目：${q}\n草稿答案：${draft.slice(0, 800)}\n材料：\n${material}`;
+
+function materials(messages: any[]): string {
+  const tools = messages.filter((m) => m.role === "tool");
+  return tools
+    .slice(-8)
+    .map((m) => String(m.content ?? "").slice(0, 1200))
+    .join("\n---\n")
+    .slice(0, 7000);
+}
+
 export async function runLoop(
   session: Session,
   userText: string,
@@ -99,6 +119,7 @@ export async function runLoop(
   let callMs = 0; // 最近一轮模型调用的耗时，用来估下一轮该留多少时间
   let modelToolCalls = 0; // 模型自己发起过的工具调用次数（不是系统预取）
   let forcedSearch = 0;
+  let verifies = 0;
 
   while (step < opts.maxStep + giveUps) {
     step++;
@@ -171,6 +192,35 @@ export async function runLoop(
         session.push({ role: "user", content: retryAsk });
         step--;
         continue;
+      }
+
+      // 可选：同一个平台模型当核对员，只依据已抓材料核对草稿；发现问题才退回，最多一次。
+      if (VERIFY && !isLast && !late && room && verifies < 1 && modelToolCalls > 0) {
+        const material = materials(session.messages);
+        if (material.length > 80) {
+          verifies++;
+          try {
+            const sys = session.messages.find((m: any) => m.role === "system");
+            const vm = await chat([
+              ...(sys ? [sys] : []),
+              { role: "user" as const, content: verifyPrompt(userText, text, material) }
+            ]);
+            const verdict = (vm.content ?? "").trim();
+            const ok = /^OK\b/i.test(verdict) || verdict === "OK";
+            session.record("verify", { ok, verdict: verdict.slice(0, 120) });
+            if (!ok) {
+              const ask =
+                `（系统核对：对照已抓取的材料，你的草稿答案可能有问题：${verdict.replace(/^问题[:：]\s*/, "").slice(0, 200)}。` +
+                `请重新核对题目问的每个要素与材料里的证据，必要时再调用工具补充，然后给出最终答案；首行格式保持不变。）`;
+              onEvent({ type: "reminder", text: ask });
+              session.push({ role: "user", content: ask });
+              step--;
+              continue;
+            }
+          } catch {
+            /* 核对调用失败不影响正常作答 */
+          }
+        }
       }
 
       session.record("assistant", { text });
