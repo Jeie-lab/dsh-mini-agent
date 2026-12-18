@@ -98,20 +98,24 @@ async function getHtml(url: string): Promise<string> {
 export const fetchListTool: Tool = {
   name: "fetch_list",
   description:
-    "读取一个列表页（通知、公告、新闻、索引页），按「日期 | 标题 | 链接」逐条列出并自动翻下一页（默认 3 页，最多 10 页）。适合同一栏目里按时间段统计条数或找某天的条目：拿回列表后自己按日期筛选计数；需要更多页就把 pages 调大。",
+    "读取一个列表页（通知、公告、新闻、索引页），按「日期 | 标题 | 链接」逐条列出并自动翻下一页（默认 3 页，最多 40 页）。适合同一栏目里按时间段统计条数或找某天的条目：可传 since/until（YYYY-MM-DD）只回区间内条目，表头会给区间条数；需要更多页就把 pages 调大。",
   parameters: {
     type: "object",
     properties: {
       url: { type: "string", description: "列表首页地址，必须带 http 或 https" },
-      pages: { type: "number", description: "最多连读几页，默认 3，最多 10" }
+      pages: { type: "number", description: "最多连读几页，默认 3，最多 40" },
+      since: { type: "string", description: "可选，起始日期 YYYY-MM-DD（含当天）" },
+      until: { type: "string", description: "可选，截止日期 YYYY-MM-DD（含当天）" }
     },
     required: ["url"]
   },
-  timeoutMs: 20000,
+  timeoutMs: 30000,
   async run(args) {
     const url = String(args.url ?? "");
     if (!/^https?:\/\//.test(url)) throw new Error("地址必须以 http 或 https 开头");
-    const maxPages = Math.max(1, Math.min(Number(args.pages ?? 3) || 3, 10));
+    const maxPages = Math.max(1, Math.min(Number(args.pages ?? 3) || 3, 40));
+    const since = String(args.since ?? "").trim();
+    const until = String(args.until ?? "").trim();
 
     const all: Item[] = [];
     const seen = new Set<string>();
@@ -132,13 +136,17 @@ export const fetchListTool: Tool = {
     }
     if (!all.length) throw new Error("这个页面没有解析到带日期的列表条目；它可能不是列表页，或列表靠 JS 加载，换一个栏目页或改用 fetch_web");
 
-    const lines = all.map((it) => `${it.date} | ${it.title} | ${it.link}`);
-    let body = lines.join("\n");
-    const cap = 6000;
-    if (body.length > cap) {
-      body = body.slice(0, cap) + `\n…（共 ${all.length} 条，只显示前面部分；把 pages 调小或换范围再查）`;
-    }
     const dated = all.filter((x) => x.date).sort((a, b) => a.date.localeCompare(b.date));
-    return `[列表读取 ${pagesRead} 页，共 ${all.length} 条，日期跨度 ${dated[0]?.date ?? "?"} ~ ${dated[dated.length - 1]?.date ?? "?"}]\n${body}`;
+    const picked = dated.filter(
+      (x) => (!since || x.date >= since) && (!until || x.date <= until)
+    );
+    const lines = picked.map((it) => `${it.date} | ${it.title} | ${it.link}`);
+    let body = lines.join("\n");
+    const cap = 9000;
+    if (body.length > cap) {
+      body = body.slice(0, cap) + `\n…（区间内 ${picked.length} 条，只显示前面部分；把 pages 调小或把区间收窄）`;
+    }
+    const range = since || until ? `，${since || "最早"} ~ ${until || "最新"} 内 ${picked.length} 条` : "";
+    return `[列表读取 ${pagesRead} 页，共 ${all.length} 条，日期跨度 ${dated[0]?.date ?? "?"} ~ ${dated[dated.length - 1]?.date ?? "?"}${range}]\n${body}`;
   }
 };
