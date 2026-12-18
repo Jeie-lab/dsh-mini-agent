@@ -4,8 +4,8 @@ import type { Session } from "./session";
 
 export type Ev =
   | { type: "thinking"; label: string }
-  | { type: "tool"; name: string; args: string }
-  | { type: "result"; name: string; chars: number; preview: string; text: string }
+  | { type: "tool"; name: string; args: string; callId?: string }
+  | { type: "result"; name: string; chars: number; preview: string; text: string; callId?: string }
   | { type: "reminder"; text: string }
   | { type: "retry"; text: string; ask: string }
   | { type: "answer"; text: string };
@@ -231,39 +231,65 @@ export async function runLoop(
 
     let reason = "";
 
-    for (const call of msg.tool_calls) {
-      const args = call.function.arguments;
+    // 同一轮里模型可能一次发几个工具调用：并行跑，别排队等。
+    // 参数不是合法 JSON 不抛错，当成一条失败的工具结果还给模型，让它改参数重试（别让整题崩掉）。
+    const calls = msg.tool_calls.map((call: any) => {
+      const raw = String(call.function.arguments ?? "");
+      try {
+        return { call, args: JSON.parse(raw || "{}") };
+      } catch {
+        return { call, args: null as any };
+      }
+    });
+
+    for (const { call } of calls) {
       modelToolCalls++;
-      onEvent({ type: "tool", name: call.function.name, args });
-      session.record("tool_call", { name: call.function.name, args });
+      onEvent({ type: "tool", name: call.function.name, args: call.function.arguments, callId: call.id });
+      session.record("tool_call", { name: call.function.name, args: call.function.arguments });
+    }
 
-      const out = await runTool(call.function.name, JSON.parse(args || "{}"));
+    // 同轮里参数完全一样的调用只执行一次，结果复用
+    const running = new Map<string, Promise<string>>();
+    const outs: string[] = await Promise.all(
+      calls.map(({ call, args }) => {
+        if (args === null) {
+          return Promise.resolve(
+            "❌ 工具参数不是合法 JSON，这次调用没有执行。请用合法的 JSON 参数重新调用该工具。"
+          );
+        }
+        const k = `${call.function.name}:${JSON.stringify(args)}`;
+        let p = running.get(k);
+        if (!p) {
+          p = runTool(call.function.name, args);
+          running.set(k, p);
+        }
+        return p;
+      })
+    );
 
+    calls.forEach(({ call, args }, i) => {
+      const out = outs[i];
       failStreak = out.startsWith("❌") ? failStreak + 1 : 0;
 
-      if (call.function.name === "web_search") {
-        try {
-          const q = String(JSON.parse(args || "{}").query ?? "");
-          const g = grams(q);
-          if (lastSearch && overlap(lastSearch, g) > 0.5) {
-            reason = "连续两次搜索讲的是同一件事";
-          }
-          lastSearch = g;
-        } catch {
-          /* 参数不是合法 JSON 就不做重复判断 */
+      if (call.function.name === "web_search" && args && typeof args.query === "string") {
+        const g = grams(args.query);
+        if (lastSearch && overlap(lastSearch, g) > 0.5) {
+          reason = "连续两次搜索讲的是同一件事";
         }
+        lastSearch = g;
       }
 
       onEvent({
         type: "result",
         name: call.function.name,
+        callId: call.id,
         chars: out.length,
         preview: out.slice(0, 50),
         text: out.slice(0, 2000)
       });
       session.record("tool_result", { name: call.function.name, chars: out.length });
       session.push({ role: "tool", tool_call_id: call.id, content: out });
-    }
+    });
 
     if (!reason && failStreak >= 2) {
       reason = `连续失败 ${failStreak} 次`;

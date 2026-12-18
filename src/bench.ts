@@ -99,7 +99,13 @@ async function main() {
 
   const rows: any[] = [];
   let seq = 0;
-  const add = (o: any) => rows.push({ seq: seq++, turn: 1, time: Date.now(), ...o });
+  const add = (o: any) => {
+    const r = { seq: seq++, turn: 1, time: Date.now(), ...o };
+    rows.push(r);
+    return r;
+  };
+  // 同轮工具并行执行，结果回来时顺序不定：按 call id 找回对应的 tool 行，不再从后往前猜
+  const toolRow = new Map<string, any>();
 
   add({ role: "user", content: body });
 
@@ -108,12 +114,13 @@ async function main() {
   const answer = await agent.run(body, (e) => {
     if (e.type === "tool") {
       add({ role: "assistant", content: "" });
-      add({
+      const row = add({
         role: "tool",
         name: e.name,
         arguments: safeJson(e.args),
         result: ""
       });
+      if (e.callId) toolRow.set(e.callId, row);
     } else if (e.type === "retry") {
       // 系统把「查不到」的初稿退回、让它换路重查：初稿和提醒都是模型真实看到的，记进 trace
       add({ role: "assistant", content: e.text });
@@ -121,10 +128,16 @@ async function main() {
     } else if (e.type === "reminder") {
       add({ role: "user", content: e.text });
     } else if (e.type === "result") {
-      for (let i = rows.length - 1; i >= 0; i--) {
-        if (rows[i].role === "tool" && !rows[i].result) {
-          rows[i].result = (e.text || e.preview || `${e.chars} 字`).slice(0, 2000);
-          break;
+      const text = (e.text || e.preview || `${e.chars} 字`).slice(0, 2000);
+      const hit = e.callId ? toolRow.get(e.callId) : null;
+      if (hit) {
+        hit.result = text;
+      } else {
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (rows[i].role === "tool" && !rows[i].result) {
+            rows[i].result = text;
+            break;
+          }
         }
       }
     }

@@ -52,7 +52,7 @@ export const runPythonTool: Tool = {
 
     const dir = path.join(process.cwd(), "tmp");
     mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, `run-${Date.now()}.py`);
+    const file = path.join(dir, `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.py`);
     writeFileSync(file, code, "utf8");
 
     // HOME / TMPDIR 都指到 tmp 里，就算误用临时目录也落在这儿，够不着项目其他文件。
