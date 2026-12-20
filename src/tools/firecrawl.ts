@@ -4,7 +4,9 @@
 
 const ENDPOINT = process.env.FIRECRAWL_ENDPOINT ?? "https://api.firecrawl.dev";
 
-export async function firecrawlScrape(url: string, timeoutMs = 9000): Promise<string> {
+export type FirecrawlPage = { markdown: string; metadata: Record<string, any> };
+
+export async function firecrawlScrapeData(url: string, timeoutMs = 9000): Promise<FirecrawlPage> {
   if (process.env.FIRECRAWL === "0") throw new Error("Firecrawl 已关闭");
   const key = process.env.FIRECRAWL_API_KEY ?? "";
   const ctrl = new AbortController();
@@ -24,8 +26,13 @@ export async function firecrawlScrape(url: string, timeoutMs = 9000): Promise<st
     const data: any = await res.json();
     const md = typeof data?.data?.markdown === "string" ? data.data.markdown : "";
     if (!md) throw new Error("没有抓到正文");
-    return md;
+    return { markdown: md, metadata: (data?.data?.metadata ?? {}) as Record<string, any> };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function firecrawlScrape(url: string, timeoutMs = 9000): Promise<string> {
+  const page = await firecrawlScrapeData(url, timeoutMs);
+  return page.markdown;
 }

@@ -6,5 +6,5 @@ import { BENCH_SYSTEM } from "../prompt";
 export const benchPreset: Preset = {
   name: "bench",
   system: BENCH_SYSTEM,
-  tools: ["web_search", "fetch_web", "fetch_list", "run_python", "read_image"]
+  tools: ["web_search", "fetch_web", "fetch_list", "run_python", "read_image", "channel_top"]
 };

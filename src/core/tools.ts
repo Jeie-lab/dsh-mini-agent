@@ -5,10 +5,11 @@ import { imageSearchTool } from "../tools/image-search";
 import { runPythonTool } from "../tools/run-python";
 
 import { readImageTool } from "../tools/read-image";
+import { channelTopTool } from "../tools/channel-top";
 
 import type { Tool } from "../tools/types";
 
-export const tools: Tool[] = [fetchWebTool, fetchListTool, webSearchTool, imageSearchTool, runPythonTool, readImageTool];
+export const tools: Tool[] = [fetchWebTool, fetchListTool, webSearchTool, imageSearchTool, runPythonTool, readImageTool, channelTopTool];
 
 export const toolSchemas = tools.map((t) => ({
   type: "function" as const,
