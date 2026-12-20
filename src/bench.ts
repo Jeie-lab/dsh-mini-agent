@@ -3,6 +3,7 @@ import path from "node:path";
 import { configure } from "./core/llm";
 import { Agent } from "./core/agent";
 import { readImageTool } from "./tools/read-image";
+import { describeImage } from "./tools/vision";
 
 const PROBE = path.join(process.env.HOME ?? "/root", "agent-core", "probe.txt");
 
@@ -19,13 +20,14 @@ function safeJson(s: string): any {
   }
 }
 
-// 遇到图片就在这一层直接 OCR，把文字写进题目里。
+// 遇到图片就在这一层直接识别（OCR 和看图并行），把结果写进题目里。
 // 不靠模型自己想起来调工具——它上一轮一次都没调。
 async function annotate(p: string): Promise<{ text: string; ocrFailed: boolean }> {
   let out = "";
   let i = 0;
   let n = 0;
   let ocrFailed = false;
+  const useVision = process.env.VISION !== "0";
   while (true) {
     const a = p.indexOf("![", i);
     if (a < 0) {
@@ -46,14 +48,35 @@ async function annotate(p: string): Promise<{ text: string; ocrFailed: boolean }
     n++;
     out += p.slice(i, a);
 
+    const [ocr, vis] = await Promise.all([
+      readImageTool.run({ url }).then(
+        (t) => ({ ok: true as const, t }),
+        (e) => ({ ok: false as const, e: e instanceof Error ? e.message : String(e) })
+      ),
+      useVision
+        ? describeImage(url).then(
+            (t) => ({ ok: true as const, t }),
+            (e) => ({ ok: false as const, e: e instanceof Error ? e.message : String(e) })
+          )
+        : Promise.resolve({ ok: false as const, e: "VISION=0 已关闭" })
+    ]);
+
+    const parts: string[] = [];
+    if (vis.ok) parts.push(`【看图】${vis.t}`);
+    if (ocr.ok) parts.push(ocr.t);
+
     let text = "";
-    try {
-      text = await readImageTool.run({ url });
-    } catch (e) {
+    if (parts.length > 0) {
+      text = parts.join("\n");
+    } else {
       ocrFailed = true;
-      text = `（自动 OCR 没有识别出文字：${e instanceof Error ? e.message : String(e)}。本机只有文字识别（OCR）能力，没有视觉理解能力，无法从像素判断画面内容；用 run_python 解析图片字节只能拿到编码/像素数据，得不到图意，也不要再调用 read_image 重试。如果题目依赖图中信息、又没有其他文字线索，请如实说明看不了图，不要编造。）`;
+      text = `（自动识图没成功：OCR 失败（${ocr.ok ? "无" : ocr.e}），看图失败（${vis.ok ? "无" : vis.e}）。不要再调用 read_image 重试；用 run_python 解析图片字节只能拿到编码/像素数据，得不到图意。如果题目依赖图中信息、又没有其他文字线索，请如实说明看不了图，不要编造。）`;
     }
-    out += `\n[图片附件 ${n} 的识别结果，已自动 OCR，不必再用 fetch_web 去抓这个地址]\n${text}\n`;
+    const head =
+      parts.length > 0
+        ? `[图片附件 ${n} 的自动识别结果（已识图，不必再用 fetch_web 或 read_image 去读这个地址）]`
+        : `[图片附件 ${n} 的自动识别结果（未能识图）]`;
+    out += `\n${head}\n${text}\n`;
     i = c + 1;
   }
   return { text: out, ocrFailed };
@@ -89,13 +112,13 @@ async function main() {
     process.exit(2);
   }
 
+  configure({ baseURL: baseurl, apiKey: key, model: process.env.MODEL ?? "deepseek-v4.1-flash" });
+
   const ann = await annotate(prompt);
   const body = ann.text;
-  // 图片 OCR 不出字时，题面已经让模型如实说明看不了图；这种题就别再强制换路重查，白耗时间。
+  // 图片识别不出内容时，题面已经让模型如实说明看不了图；这种题就别再强制换路重查，白耗时间。
   process.env.OCR_EMPTY = ann.ocrFailed ? "1" : "0";
   await probe(baseurl, key, (body.match(/图片附件/g) ?? []).length);
-
-  configure({ baseURL: baseurl, apiKey: key, model: process.env.MODEL ?? "deepseek-v4.1-flash" });
 
   const rows: any[] = [];
   let seq = 0;
