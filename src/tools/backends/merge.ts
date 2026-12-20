@@ -63,7 +63,8 @@ function rate(hit: Hit, words: string[], seenBy: number) {
     else if (inSnippet) base += 1;
   }
   const coverage = words.length ? covered / words.length : 0;
-  const s = coverage * 100 + base * 5 + (seenBy - 1) * 3 + domainBonus(hit.link);
+  // 多路（多后端、多搜索词）都命中的链接加权；封顶 4 路，免得靠重复压过覆盖率
+  const s = coverage * 100 + base * 5 + (Math.min(seenBy, 4) - 1) * 3 + domainBonus(hit.link);
   return { s, coverage };
 }
 
@@ -81,7 +82,14 @@ function mergeHits(results: { hits: Hit[] }[]): Map<string, { hit: Hit; seenBy: 
   return merged;
 }
 
-export async function searchAll(query: string, n = 3): Promise<string> {
+type Gather = {
+  q: string;
+  counts: string;
+  raw: number;
+  merged: Map<string, { hit: Hit; seenBy: number }>;
+};
+
+async function gatherOne(query: string): Promise<Gather> {
   const run = async (b: Backend) => {
     try {
       return { name: b.name, hits: await b.search(query, 10), err: "" };
@@ -107,22 +115,56 @@ export async function searchAll(query: string, n = 3): Promise<string> {
   const counts = results
     .map((r) => (r.err ? `${r.name} 失败(${r.err})` : `${r.name} ${r.hits.length} 条`))
     .join(" + ");
-  if (raw === 0) throw new Error(`所有后端都没结果：${counts}`);
+  return { q: query, counts, raw, merged };
+}
 
-  const words = tokenize(query);
+// 多路搜索：同一个问题用原词 + 改写词各搜一遍（并发），结果合到一个池子里再去重排序。
+// 不同措辞召回的链接不同，有的页面只有某种说法才搜得到。
+export async function searchAllMulti(queries: string[], n = 3): Promise<string> {
+  const qs = queries.map((q) => q.trim()).filter(Boolean);
+  if (!qs.length) throw new Error("搜索词为空");
 
-  const ranked = [...merged.values()]
+  const gs = await Promise.all(qs.map(gatherOne));
+  const totalRaw = gs.reduce((a, g) => a + g.raw, 0);
+  if (totalRaw === 0) {
+    throw new Error(`所有后端都没结果：${gs.map((g) => `${g.q}：${g.counts}`).join("；")}`);
+  }
+
+  // 合并：同一链接在多路里出现就累加 seenBy
+  const pooled = new Map<string, { hit: Hit; seenBy: number }>();
+  for (const g of gs) {
+    for (const [key, v] of g.merged) {
+      const prev = pooled.get(key);
+      if (prev) prev.seenBy += v.seenBy;
+      else pooled.set(key, { hit: v.hit, seenBy: v.seenBy });
+    }
+  }
+
+  const words = tokenize(qs[0]);
+  const ranked = [...pooled.values()]
     .map((m) => ({ ...m, ...rate(m.hit, words, m.seenBy) }))
     .sort((a, b) => b.s - a.s)
     .slice(0, n);
 
-  const trace = `[融合检索 "${query}"：${counts} = 原始 ${raw} 条，去重 ${merged.size} 条，采用 ${ranked.length} 条]`;
+  const perQ = gs
+    .map((g) => `${g.q === qs[0] ? "" : "变体"}「${g.q}」${g.counts}`)
+    .join("；");
+  const rawSum = gs.reduce((a, g) => a + g.raw, 0);
+  const trace =
+    qs.length === 1
+      ? `[融合检索 ${perQ} = 原始 ${rawSum} 条，去重 ${pooled.size} 条，采用 ${ranked.length} 条]`
+      : `[融合检索 ${qs.length} 路（原词+变体）：${perQ} = 原始 ${rawSum} 条，去重 ${pooled.size} 条，采用 ${ranked.length} 条]`;
+
   const body = ranked
     .map((r, i) => {
-      const mark = `覆盖 ${Math.round(r.coverage * 100)}%${r.seenBy > 1 ? "·双源" : ""}`;
+      const mark = `覆盖 ${Math.round(r.coverage * 100)}%${r.seenBy > 1 ? "·多源" : ""}`;
       return `${i + 1}. ${r.hit.title}（${mark}）\n   ${r.hit.snippet ?? ""}\n   ${r.hit.link}`;
     })
     .join("\n\n");
 
   return `${trace}\n\n${body}`;
+}
+
+export async function searchAll(query: string, n = 3): Promise<string> {
+  return searchAllMulti([query], n);
 }
