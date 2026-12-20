@@ -14,7 +14,10 @@ type Opts = { schemas: any[]; maxStep: number };
 
 // 步数不等于耗时：六步可能五秒，也可能三分钟。
 // 所以另设一道按时间算的闸，可被 MAX_MS 覆盖。
-const DEADLINE_MS = Number(process.env.MAX_MS ?? 45000);
+// 平台单题上限 180 秒、整卷 15 题约 480 秒（均值 32 秒）。
+// 45 秒太紧：兜底重问要留出两轮模型调用加两三轮工具，常常来不及触发；
+// 放到 65 秒，只有撞墙的题多花这 20 秒，整卷仍在 560 秒内。
+const DEADLINE_MS = Number(process.env.MAX_MS ?? 65000);
 
 // 最后一轮把工具收走后，得明确告诉它"该说话了"。
 // 超时那种是被迫收尾，让它先说苦衷，别硬凑结论。
@@ -120,6 +123,9 @@ export async function runLoop(
   let modelToolCalls = 0; // 模型自己发起过的工具调用次数（不是系统预取）
   let forcedSearch = 0;
   let verifies = 0;
+  let readImgCalls = 0; // 模型自己发起过几次 read_image
+  let imgReminders = 0;
+  const imgLinks: string[] = []; // 工具结果里出现过的图片直链
 
   while (step < opts.maxStep + giveUps) {
     step++;
@@ -184,6 +190,24 @@ export async function runLoop(
       // 只拦一次，且这次不计入步数（换路是系统要求的，不该挤掉原本的工具轮次）。
       // 图片 OCR 不出字的题不拦（题面已让如实说明看不了图）；网关太慢、留不够两轮时间时也不拦。
       const room = Date.now() - t0 + 2 * callMs + 5000 < DEADLINE_MS;
+
+      // 抓到的页面里带着图片直链，模型却没调用过一次 read_image 就写「查不到」：
+      // 榜单、排行、截图、图表常只存在于配图里。这里把直链点给它，让它先读图再答一轮。
+      if (!late && room && imgReminders < 1 && readImgCalls === 0 && imgLinks.length > 0 && isGiveUp(text)) {
+        imgReminders++;
+        const links = imgLinks.slice(-2).join("\n");
+        const ask =
+          `（系统提醒：你抓到的页面里出现了图片直链，正文没写出答案，但榜单、排行、截图、图表类的信息常常只在配图里。` +
+          `请现在调用 read_image 读取下面这张图（一次读一张即可），看清图里的文字或数字后再作答；` +
+          `不要因为正文没有就写查不到：\n${links}）`;
+        session.record("retry", { reason: "img:" + firstLine(text).slice(0, 60) });
+        onEvent({ type: "retry", text, ask });
+        session.push(msg);
+        session.push({ role: "user", content: ask });
+        step--;
+        continue;
+      }
+
       if (!late && room && giveUps < 1 && process.env.OCR_EMPTY !== "1" && isGiveUp(text)) {
         giveUps++;
         session.record("retry", { reason: firstLine(text).slice(0, 80) });
@@ -244,6 +268,7 @@ export async function runLoop(
 
     for (const { call } of calls) {
       modelToolCalls++;
+      if (call.function.name === "read_image") readImgCalls++;
       onEvent({ type: "tool", name: call.function.name, args: call.function.arguments, callId: call.id });
       session.record("tool_call", { name: call.function.name, args: call.function.arguments });
     }
@@ -270,6 +295,9 @@ export async function runLoop(
     calls.forEach(({ call, args }, i) => {
       const out = outs[i];
       failStreak = out.startsWith("❌") ? failStreak + 1 : 0;
+      for (const m of out.matchAll(/https?:\/\/[^\s"'<>)\]]+\.(?:jpe?g|png|webp|gif|bmp)(?:\?[^\s"'<>)\]]*)?/gi)) {
+        if (!imgLinks.includes(m[0])) imgLinks.push(m[0]);
+      }
 
       if (call.function.name === "web_search" && args && typeof args.query === "string") {
         const g = grams(args.query);
