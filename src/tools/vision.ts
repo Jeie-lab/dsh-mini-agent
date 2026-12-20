@@ -25,28 +25,49 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   });
 }
 
-export async function downloadImage(url: string): Promise<{ buf: Buffer; mime: string }> {
-  if (!/^https?:\/\//.test(url)) throw new Error("地址必须以 http 或 https 开头");
+const UA =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
 
+async function requestImage(
+  url: string,
+  referer?: string
+): Promise<{ status: number; ok: boolean; mime: string; buf: Buffer }> {
   const ctrl = new AbortController();
   const kill = setTimeout(() => ctrl.abort(), DL_MS);
   try {
-    const res = await fetch(url, {
-      signal: ctrl.signal,
-      headers: {
-        "user-agent":
-          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    const headers: Record<string, string> = { "user-agent": UA };
+    if (referer) headers.referer = referer;
+    const res = await fetch(url, { signal: ctrl.signal, headers });
+    if (res.status === 401 || res.status === 403) {
+      try {
+        await res.body?.cancel();
+      } catch {
+        /* 释放失败不影响重试 */
       }
-    });
+      return { status: res.status, ok: false, mime: "", buf: Buffer.alloc(0) };
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const ct = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
     const mime = ct.startsWith("image/") ? ct : "image/png";
     const buf = Buffer.from(await res.arrayBuffer());
-    return { buf, mime };
-  } catch (e) {
-    throw new Error(`下载图片失败：${e instanceof Error ? e.message : String(e)}`);
+    return { status: res.status, ok: true, mime, buf };
   } finally {
     clearTimeout(kill);
+  }
+}
+
+export async function downloadImage(url: string): Promise<{ buf: Buffer; mime: string }> {
+  if (!/^https?:\/\//.test(url)) throw new Error("地址必须以 http 或 https 开头");
+  try {
+    let r = await requestImage(url);
+    // 有些图床直接外站请求会回 401/403，带上图源站点自己的 Referer 再试一次
+    if (r.status === 401 || r.status === 403) {
+      r = await requestImage(url, new URL(url).origin + "/");
+    }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return { buf: r.buf, mime: r.mime };
+  } catch (e) {
+    throw new Error(`下载图片失败：${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
