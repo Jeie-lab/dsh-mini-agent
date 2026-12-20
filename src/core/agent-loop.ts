@@ -17,7 +17,7 @@ type Opts = { schemas: any[]; maxStep: number };
 // 平台单题上限 180 秒、整卷 15 题约 480 秒（均值 32 秒）。
 // 45 秒太紧：兜底重问要留出两轮模型调用加两三轮工具，常常来不及触发；
 // 放到 65 秒，只有撞墙的题多花这 20 秒，整卷仍在 560 秒内。
-const DEADLINE_MS = Number(process.env.MAX_MS ?? 65000);
+const DEADLINE_MS = Number(process.env.MAX_MS ?? 110000);
 
 // 最后一轮把工具收走后，得明确告诉它"该说话了"。
 // 超时那种是被迫收尾，让它先说苦衷，别硬凑结论。
