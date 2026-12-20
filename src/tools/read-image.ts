@@ -15,7 +15,7 @@ export const readImageTool: Tool = {
     },
     required: ["url"]
   },
-  timeoutMs: 30000,
+  timeoutMs: 42000,
   async run(args) {
     const url = String(args.url ?? "");
     if (!/^https?:\/\//.test(url)) throw new Error("地址必须以 http 或 https 开头");
