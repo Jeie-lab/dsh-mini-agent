@@ -71,6 +71,46 @@ function decodeEntities(s: string): string {
 
 const DOC_EXT = /\.(pdf|docx?|xlsx?|pptx?|txt|csv)$/i;
 
+// 栏目/列表入口链接：很多官网首页只给导航文字，抓不到列表页就没法进栏目去翻。
+// 只认同域、文字是导航类词的链接（不认具体站名），给模型一条从首页走进栏目的路。
+const NAV_STRONG = /通知|公告|列表|更多|新闻|动态|公示/;
+const NAV_WEAK = /栏目|资讯|教务|教学|学工|团委|党建|科研|招生|就业|培养|本科生|研究生|信息公开|活动|会议|讲座|招聘|招标|概况/;
+
+export function siteLinks(html: string, baseUrl: string, max = 16): string[] {
+  let base: URL;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    return [];
+  }
+  const strong: string[] = [];
+  const weak: string[] = [];
+  const seen = new Set<string>();
+  for (const m of html.matchAll(/<a\b[^>]*?\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+    if (strong.length + weak.length >= max * 2) break;
+    let abs: URL;
+    try {
+      abs = new URL(decodeEntities(m[1].trim()), baseUrl);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(abs.protocol) || abs.host !== base.host) continue;
+    const label = m[2]
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (label.length < 2 || label.length > 24) continue;
+    const isStrong = NAV_STRONG.test(label);
+    if (!isStrong && !NAV_WEAK.test(label)) continue;
+    abs.hash = "";
+    const u = abs.toString();
+    if (seen.has(u) || u === base.toString()) continue;
+    seen.add(u);
+    (isStrong ? strong : weak).push(`· ${label} ${u}`);
+  }
+  return [...strong, ...weak].slice(0, max);
+}
+
 // 新闻里提一句「根据公告」，链接却挂在「公告」两个字上；
 // 直接去标签的话，模型只看到文字拿不到地址，没法顺着去读原文 PDF。
 function keepDocLinks(html: string, baseUrl: string): string {

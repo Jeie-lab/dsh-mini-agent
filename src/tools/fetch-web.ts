@@ -1,5 +1,5 @@
 import type { Tool } from "./types";
-import { decodeBody, strip } from "./html";
+import { decodeBody, strip, siteLinks } from "./html";
 import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { firecrawlScrape } from "./firecrawl";
@@ -227,7 +227,9 @@ export async function readPage(args: any): Promise<string> {
     const html = decodeBody(buf, res.headers.get("content-type") ?? "");
     const text = strip(html, url).trim();
     if (text.length >= 200 && !looksLikeShell(text)) {
-      return `${pick(text, focus)}\n\n[${url}]`;
+      const nav = siteLinks(html, url);
+      const extra = nav.length ? `\n\n[页内栏目/列表链接，供进一步打开]\n${nav.join("\n")}` : "";
+      return `${pick(text, focus)}${extra}\n\n[${url}]`;
     }
     const fc = await viaFirecrawl(url, focus);
     if (fc) return fc;
