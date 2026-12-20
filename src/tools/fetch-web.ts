@@ -1,5 +1,5 @@
 import type { Tool } from "./types";
-import { decodeBody, strip, siteLinks } from "./html";
+import { decodeBody, strip, siteLinks, imageLinks } from "./html";
 import path from "node:path";
 import { extractText, getDocumentProxy } from "unpdf";
 import { firecrawlScrape } from "./firecrawl";
@@ -169,7 +169,9 @@ async function viaFirecrawl(url: string, focus: string[]): Promise<string | null
   try {
     const md = await firecrawlScrape(url, 9000);
     if (meaningfulLen(md) < 150 || looksLikeShell(md)) return null;
-    return `${pick(md.trim(), focus)}\n\n[${url}]`;
+    const imgs = imageLinks(md, url);
+    const extra = imgs.length ? `\n\n[页内图片直链，要看图时可传给 read_image]\n${imgs.join("\n")}` : "";
+    return `${pick(md.trim(), focus)}${extra}\n\n[${url}]`;
   } catch {
     return null;
   }
@@ -228,7 +230,9 @@ export async function readPage(args: any): Promise<string> {
     const text = strip(html, url).trim();
     if (text.length >= 200 && !looksLikeShell(text)) {
       const nav = siteLinks(html, url);
-      const extra = nav.length ? `\n\n[页内栏目/列表链接，供进一步打开]\n${nav.join("\n")}` : "";
+      let extra = nav.length ? `\n\n[页内栏目/列表链接，供进一步打开]\n${nav.join("\n")}` : "";
+      const imgs = imageLinks(html, url);
+      if (imgs.length) extra += `\n\n[页内图片直链，要看图时可传给 read_image]\n${imgs.join("\n")}`;
       return `${pick(text, focus)}${extra}\n\n[${url}]`;
     }
     const fc = await viaFirecrawl(url, focus);

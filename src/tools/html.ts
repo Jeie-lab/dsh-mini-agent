@@ -111,6 +111,43 @@ export function siteLinks(html: string, baseUrl: string, max = 16): string[] {
   return [...strong, ...weak].slice(0, max);
 }
 
+// 页内图片直链：榜单、截图、图表的信息只在图里，正文文字看不到。
+// 从原始 HTML/JSON 里找图片地址（兼容 // 开头和 JSON 里 \/ 转义的写法），给模型一条「看到图」的路。
+// 图标、头像、二维码这类站点装饰图不算内容，跳过。
+const IMG_SKIP =
+  /favicon|logo|icon|avatar|qrcode|erweima|sprite|blank|spacer|placeholder|header_bg|\/static\/|\/wap\/|\/crop\.|\/default\/|default_\d/i;
+
+export function imageLinks(html: string, baseUrl: string, max = 6): string[] {
+  try {
+    new URL(baseUrl);
+  } catch {
+    return [];
+  }
+  const flat = html.replace(/\\\//g, "/");
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const re = /(?:https?:)?\/\/[^\s"'<>)]+?\.(?:jpe?g|png|webp|gif|bmp)(?:\?[^\s"'<>)]*)?/gi;
+  for (const m of flat.matchAll(re)) {
+    let raw = m[0].replace(/&amp;/gi, "&");
+    if (raw.startsWith("//")) raw = "https:" + raw;
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      continue;
+    }
+    if (!/^https?:$/.test(u.protocol)) continue;
+    if (IMG_SKIP.test(u.pathname)) continue;
+    u.hash = "";
+    const s = u.toString();
+    if (seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 // 新闻里提一句「根据公告」，链接却挂在「公告」两个字上；
 // 直接去标签的话，模型只看到文字拿不到地址，没法顺着去读原文 PDF。
 function keepDocLinks(html: string, baseUrl: string): string {
