@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 // 让模型直接看图说话。OCR 认不出字的纯图形（骰子、示意图、榜单截图、折线图）靠这一步。
 const MAX_BYTES = 6 * 1024 * 1024;
 const DL_MS = 12000;
-const ASK_MS = 30000;
+const ASK_MS = 45000;
 
 // 图表题（折线图/柱状图）光问「图里是什么」读不准单个刻度，
 // 让它先认出坐标轴、再按刻度逐系列列表、最后说清交叉和高低，最后一段才是能直接用来答题的。
