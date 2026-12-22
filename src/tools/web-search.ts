@@ -30,13 +30,12 @@ function sharesWord(a: string, b: string): boolean {
 async function variants(q: string): Promise<string[]> {
   if (!FANOUT || q.length > 80) return [];
   try {
-    const msg: any = await Promise.race([
-      // 不设 max_tokens：这个端点带推理，额度给小了 content 会是空的
-      chat([
-        { role: "system", content: REWRITE },
-        { role: "user", content: q }
-      ]),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("改写超时")), 8000))
+    // 不用 Promise.race 超时弃单：被丢下的请求晚些回来会让平台记「本次模型调用未返回可记录的消息」，
+    // 该题 Token 就成了未知；这里等它自然返回，外层工具超时也放足。
+    // 不设 max_tokens：这个端点带推理，额度给小了 content 会是空的
+    const msg: any = await chat([
+      { role: "system", content: REWRITE },
+      { role: "user", content: q }
     ]);
     const out: string[] = [];
     for (const raw of String(msg?.content ?? "").split(/\r?\n/)) {
@@ -64,7 +63,7 @@ export const webSearchTool: Tool = {
     },
     required: ["query"]
   },
-  timeoutMs: 25000,
+  timeoutMs: 90000,
   async run(args) {
     const q = String(args.query ?? "").trim();
     const vs = await variants(q);
