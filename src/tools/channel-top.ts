@@ -3,10 +3,14 @@ import { firecrawlScrapeData } from "./firecrawl";
 
 // 视频频道「播放量最高」榜单。
 // YouTube 的频道页对普通抓取是 JS 壳、从这台机器直连也可能被重置，
-// 所以改走公开的 Invidious 兼容镜像页（频道页带 sort_by=popular 参数），
+// 所以改走一个公开的第三方镜像页（地址由环境变量 VIDEO_MIRROR 配置，频道页带 sort_by=popular 参数），
 // 用 Firecrawl 取回渲染后的文字，解析「播放量 | 标题 | 链接」后按播放量倒序。
 // 只读公开页面，不用登录态。
-const MIRROR = process.env.VIDEO_MIRROR ?? "https://inv.nadeko.net";
+function mirrorBase(): string {
+  const v = (process.env.VIDEO_MIRROR ?? "").trim().replace(/\/+$/, "");
+  if (!v) throw new Error("未配置视频镜像地址（环境变量 VIDEO_MIRROR）");
+  return v;
+}
 
 export function parseNum(s: string): number {
   const m = s.trim().match(/(\d+(?:[.,\s]\d+)*)\s*([KMB]?)/i);
@@ -56,7 +60,7 @@ async function resolveChannelId(channel: string): Promise<string> {
   const direct = channel.match(/UC[A-Za-z0-9_-]{22}/);
   if (direct) return direct[0];
 
-  // 取出 @handle：可能传的是频道页网址，也可能直接是 @NGCTaiwan 或 NGCTaiwan
+  // 取出 @handle：可能传的是频道页网址，也可能直接是 @handle 或频道名
   let handle = "";
   try {
     if (/^https?:\/\//i.test(channel)) {
@@ -81,7 +85,7 @@ async function resolveChannelId(channel: string): Promise<string> {
 export const channelTopTool: Tool = {
   name: "channel_top",
   description:
-    "查一个视频频道（YouTube）按播放量从高到低排行的视频榜，返回播放量最高的几条：播放量 | 标题 | 链接。适用于「某频道播放量最高的视频是哪一个/讲了什么领域」这类问题。channel 传频道 @handle（如 @NGCTaiwan）、频道页地址或频道 ID。",
+    "查一个视频频道（YouTube）按播放量从高到低排行的视频榜，返回播放量最高的几条：播放量 | 标题 | 链接。适用于「某频道播放量最高的视频是哪一个/讲了什么领域」这类问题。channel 传频道 @handle（形如 @xxx）、频道页地址或频道 ID。",
   parameters: {
     type: "object",
     properties: {
@@ -95,12 +99,13 @@ export const channelTopTool: Tool = {
     const channel = String(args.channel ?? "").trim();
     if (!channel) throw new Error("缺少 channel 参数");
     const id = await resolveChannelId(channel);
+    const base = mirrorBase();
     const { markdown } = await firecrawlScrapeData(
-      `${MIRROR}/channel/${id}/videos?sort_by=popular`,
+      `${base}/channel/${id}/videos?sort_by=popular`,
       25000
     );
     const rows = parsePopularMarkdown(markdown);
-    if (!rows.length) throw new Error(`镜像页（${MIRROR}）里没解析到视频列表，换个频道或稍后再试`);
+    if (!rows.length) throw new Error(`镜像页（${base}）里没解析到视频列表，换个频道或稍后再试`);
     rows.sort((a, b) => b.viewsNum - a.viewsNum);
     const n = Math.max(1, Math.min(Number(args.limit ?? 8) || 8, 15));
     const top = rows.slice(0, n);
