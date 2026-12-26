@@ -171,6 +171,23 @@ export async function runLoop(
         text = again.content ?? text;
       }
 
+      // 到点收尾时模型偶尔返回空文本（网关/推理抖动），空答案等于白交：这里再催一次纯文本。
+      if (isLast && !text.trim()) {
+        try {
+          const again = await chat([
+            ...session.messages.slice(0, -1),
+            {
+              role: "user" as const,
+              content:
+                "请直接用自然语言写出最终答案：第一行只写结论，后面可简短写依据。不要再调用工具，也不要输出函数调用或标记。"
+            }
+          ]);
+          text = (again.content ?? "").trim() || text;
+        } catch {
+          /* 催答失败就按原样交卷，不额外抛错 */
+        }
+      }
+
       // 平台要求：必须有模型自己发起的工具调用，检索类题也不该凭记忆直接作答。
       // 还一次工具都没调过就交卷时，先退回让它至少查一次再答；只拦一次，不占步数。
       if (!isLast && !late && modelToolCalls === 0 && forcedSearch < 1) {
